@@ -8,7 +8,7 @@ use telegram_laravel::prelude::*;
 use crate::telegram::{admin, cards, commands, middleware::{admin_only, auth}};
 
 pub fn routes(bot: &mut Bot) {
-    let _ = bot.middleware(auth);
+    bot.middleware(auth);
 
     bot.command("start", commands::start);
     bot.command("cards", cards::index);
@@ -70,13 +70,13 @@ Each route runs behind the middleware that was registered before it. A route cap
 ```rust
 bot.command("help", commands::help);   // no auth
 
-let _ = bot.middleware(auth);          // every route registered below
+bot.middleware(auth);          // every route registered below
 
 bot.command("cards", cards::index);    // auth
 bot.fallback(commands::help);          // auth, wherever the fallback is registered
 ```
 
-`bot.middleware(m)` returns a `MiddlewareScope`. Dropping it, as above, appends the middleware to every route registered after it. The compiler warns about a dropped scope, which is why the examples bind it with `let _ =`. Calling `.group(...)` on it applies the middleware only to the routes registered inside the closure, and it ends with the closure:
+`bot.middleware(m)` returns a `MiddlewareScope`. Dropping it, as above, appends the middleware to every route registered after it. Calling `.group(...)` on it applies the middleware only to the routes registered inside the closure, and it ends with the closure:
 
 ```rust
 bot.middleware(admin_only).group(|bot| {

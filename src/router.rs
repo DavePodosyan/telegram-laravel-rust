@@ -40,7 +40,8 @@ pub(crate) struct Match {
 }
 
 /// Middleware that isn't registered yet.
-#[must_use = "call .group(...) to scope this middleware, or drop it to apply it to every route registered after this line"]
+///
+/// Call `.group(...)` to scope it, or drop it to apply it to routes registered after this line.
 pub struct MiddlewareScope<'a> {
     bot: &'a mut Bot,
     middleware: Option<ErasedMiddleware>,
@@ -532,7 +533,7 @@ mod tests {
     async fn middleware_applies_to_later_routes_only(app: Application) {
         let mut bot = Bot::new();
         bot.command("a", one);
-        let _ = bot.middleware(guard);
+        bot.middleware(guard);
         bot.command("b", two);
 
         assert_eq!(dispatch(&bot, context(&app, message("/a"))).await, ["one"]);
