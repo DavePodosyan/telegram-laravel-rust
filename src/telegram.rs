@@ -43,12 +43,11 @@ impl Telegram {
         let names: Vec<_> = config.bots.iter().map(|bot| bot.name.clone()).collect();
 
         let default = clients.get("default").cloned().unwrap_or_else(|| {
-            let example = names.first().map_or("admin", String::as_str);
-
             unavailable(
                 "default",
                 &format!(
-                    "No Telegram bot named `default` is registered. Register one, or name the bot: telegram.bot(\"{example}\")."
+                    "No Telegram bot named `default` is registered. Registered bots: {}. Register a `default` bot, or reach another with telegram.bot(name).",
+                    registered(&names),
                 ),
                 &fake,
             )
@@ -65,15 +64,12 @@ impl Telegram {
     /// The named bot's client. An unknown name fails when the client is used.
     pub fn bot(&self, name: &str) -> Client {
         self.clients.get(name).cloned().unwrap_or_else(|| {
-            let registered = if self.names.is_empty() {
-                "none".to_owned()
-            } else {
-                self.names.join(", ")
-            };
-
             unavailable(
                 name,
-                &format!("No Telegram bot named `{name}` is registered. Registered bots: {registered}."),
+                &format!(
+                    "No Telegram bot named `{name}` is registered. Registered bots: {}.",
+                    registered(&self.names),
+                ),
                 &self.fake,
             )
         })
@@ -92,8 +88,19 @@ impl Deref for Telegram {
     }
 }
 
+/// A client for an unregistered bot: requests fail, and fake assertions panic, with `description`.
 fn unavailable(bot: &str, description: &str, fake: &Option<Arc<FakeState>>) -> Client {
     let transport = Arc::new(UnavailableTransport::new(description.to_owned()));
+    let mut client = Client::new(bot, transport, None, fake.clone());
+    client.unregistered = Some(description.to_owned());
 
-    Client::new(bot, transport, None, fake.clone())
+    client
+}
+
+fn registered(names: &[String]) -> String {
+    if names.is_empty() {
+        "none".to_owned()
+    } else {
+        names.join(", ")
+    }
 }

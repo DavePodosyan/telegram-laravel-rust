@@ -4,7 +4,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use common::configure;
 use telegram_laravel::testing::prelude::*;
-use telegram_laravel::{Bot, Context, TelegramServiceProvider};
+use telegram_laravel::{Bot, Client, Context, TelegramServiceProvider};
 
 const NEEDS_FAKE: &str =
     "Telegram assertions need the fake. Swap it in first: let telegram = app.swap(Telegram::fake());";
@@ -227,5 +227,35 @@ async fn respond_on_a_real_telegram_explains_the_fake(app: Application) {
     assert_eq!(
         message,
         "Telegram::respond() needs the fake. Swap it in first: let telegram = app.swap(Telegram::fake());"
+    );
+}
+
+#[laravel::test(app = app)]
+async fn assertions_on_an_unregistered_bot_panic(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+    let typo = telegram.bot("typo");
+    let expected = "No Telegram bot named `typo` is registered. Registered bots: default, support.";
+
+    assert_eq!(panic_message(|| typo.assert_nothing_sent()), expected);
+    assert_eq!(panic_message(|| typo.assert_not_sent("sendMessage")), expected);
+    assert_eq!(panic_message(|| typo.assert_sent_times("sendMessage", 0)), expected);
+    assert_eq!(panic_message(|| typo.assert_sent("sendMessage", |_| true)), expected);
+    assert_eq!(panic_message(|| drop(typo.sent("sendMessage"))), expected);
+}
+
+fn support_only() -> Application {
+    configure(TelegramServiceProvider::new().bot("support", default_routes)).create()
+}
+
+#[laravel::test(app = support_only)]
+async fn assertions_on_a_missing_default_bot_panic(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+    let default: &Client = &telegram;
+
+    let message = panic_message(|| default.assert_nothing_sent());
+
+    assert!(
+        message.starts_with("No Telegram bot named `default` is registered. Registered bots: support."),
+        "{message}"
     );
 }

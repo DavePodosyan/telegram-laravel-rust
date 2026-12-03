@@ -77,6 +77,14 @@ impl Transport for UnavailableTransport {
     }
 }
 
+/// The text to show for a failed request: Telegram's description for API errors, not their `Debug` form.
+pub(crate) fn describe(error: &frankenstein::Error) -> String {
+    match error {
+        frankenstein::Error::Api(response) => response.description.clone(),
+        error => error.to_string(),
+    }
+}
+
 pub(crate) fn api_error(description: &str) -> frankenstein::Error {
     frankenstein::Error::Api(ErrorResponse {
         ok: false,
@@ -96,6 +104,7 @@ pub struct Client {
     username: Arc<OnceCell<String>>,
     configured_username: Option<String>,
     pub(crate) fake: Option<Arc<FakeState>>,
+    pub(crate) unregistered: Option<String>,
 }
 
 impl Client {
@@ -111,6 +120,7 @@ impl Client {
             username: Arc::default(),
             configured_username,
             fake,
+            unregistered: None,
         }
     }
 
@@ -139,7 +149,7 @@ impl Client {
             .transport
             .call(&self.bot, call)
             .await
-            .map_err(|error| laravel::abort_with(500, error.to_string()))?;
+            .map_err(|error| laravel::abort_with(500, describe(&error)))?;
         let me = serde_json::from_value::<MethodResponse<BotFullInfo>>(response)
             .map_err(|error| laravel::abort_with(500, error.to_string()))?;
 

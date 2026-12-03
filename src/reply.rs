@@ -10,6 +10,7 @@ use frankenstein::types::{
 };
 use frankenstein::updates::UpdateContent;
 
+use crate::client::describe;
 use crate::context::Context;
 
 type BoxFuture<T> = Pin<Box<dyn Future<Output = laravel::Result<T>> + Send>>;
@@ -110,7 +111,7 @@ impl IntoFuture for ReplyBuilder {
                 .api()
                 .send_message(&params)
                 .await
-                .map_err(|error| laravel::abort_with(500, error.to_string()))?;
+                .map_err(|error| laravel::abort_with(500, describe(&error)))?;
 
             Ok(response.result)
         })
@@ -166,7 +167,7 @@ impl IntoFuture for AnswerCallbackBuilder {
                 .api()
                 .answer_callback_query(&params)
                 .await
-                .map_err(|error| laravel::abort_with(500, error.to_string()))?;
+                .map_err(|error| laravel::abort_with(500, describe(&error)))?;
 
             Ok(())
         })

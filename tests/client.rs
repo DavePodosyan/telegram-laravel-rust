@@ -104,7 +104,10 @@ async fn unconfigured_methods_fail_with_instructions(app: Application) {
         .unwrap_err()
         .to_string();
 
-    assert!(error.contains("telegram.respond(\\\"getChat\\\""), "{error}");
+    assert!(
+        error.contains("The Telegram fake has no response for `getChat`. Call telegram.respond with `getChat`"),
+        "{error}"
+    );
 }
 
 #[laravel::test(app = default_bot)]
@@ -155,7 +158,8 @@ async fn missing_default_bot_fails_on_use(app: Application) {
 
     let error = telegram.send_message(&message("hi")).await.unwrap_err().to_string();
 
-    assert!(error.contains("telegram.bot(\\\"admin\\\")"), "{error}");
+    assert!(error.contains("Registered bots: admin."), "{error}");
+    assert!(error.contains("telegram.bot(name)"), "{error}");
 }
 
 #[laravel::test(app = default_bot)]
@@ -189,5 +193,58 @@ async fn missing_default_bot_hint_names_a_registered_bot(app: Application) {
 
     let error = telegram.send_message(&message("hi")).await.unwrap_err().to_string();
 
-    assert!(error.contains("telegram.bot(\\\"support\\\")"), "{error}");
+    assert!(error.contains("Registered bots: support."), "{error}");
+}
+
+#[laravel::test(app = default_bot)]
+async fn package_hints_have_no_quotes_to_escape(app: Application) {
+    let telegram = app.resolve::<Telegram>().await;
+    let missing_token = telegram.send_message(&message("hi")).await.unwrap_err().to_string();
+    let unknown_bot = telegram
+        .bot("nope")
+        .send_message(&message("hi"))
+        .await
+        .unwrap_err()
+        .to_string();
+
+    let telegram = app.swap(Telegram::fake());
+    let no_response = telegram
+        .get_chat(&GetChatParams::builder().chat_id(5).build())
+        .await
+        .unwrap_err()
+        .to_string();
+
+    for error in [missing_token, unknown_bot, no_response] {
+        assert!(!error.contains("\\\""), "{error}");
+        assert!(error.starts_with("Api Error ErrorResponse"), "{error}");
+    }
+}
+
+#[laravel::test(app = admin_bot)]
+async fn the_missing_default_hint_has_no_quotes(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    let error = telegram.send_message(&message("hi")).await.unwrap_err().to_string();
+
+    assert!(!error.contains("\\\""), "{error}");
+}
+
+#[laravel::test(app = default_bot)]
+async fn username_errors_carry_the_plain_description(app: Application) {
+    let telegram = app.resolve::<Telegram>().await;
+
+    let error = telegram.username().await.unwrap_err().to_string();
+
+    assert_eq!(error, "Set TELEGRAM_TOKEN to use the `default` Telegram bot.");
+}
+
+#[laravel::test(app = default_bot)]
+async fn direct_calls_show_frankensteins_display(app: Application) {
+    let telegram = app.resolve::<Telegram>().await;
+
+    let error = telegram.send_message(&message("hi")).await.unwrap_err();
+    let expected = "Api Error ErrorResponse { ok: false, description: \"Set TELEGRAM_TOKEN to use the `default` Telegram bot.\", error_code: 500, parameters: None }";
+
+    assert_eq!(error.to_string(), expected);
+    assert_eq!(laravel::Error::from(error).to_string(), expected);
 }

@@ -30,15 +30,35 @@ telegram.bot("admin").send_message(&params).await?;
 
 ## Errors
 
-Requests return frankenstein's `Error`. The package adds these messages:
+Requests return frankenstein's `Error`. The package adds these descriptions:
 
 ```text
 Set TELEGRAM_TOKEN to use the `default` Telegram bot.
 No Telegram bot named `x` is registered. Registered bots: default, admin.
-No Telegram bot named `default` is registered. Register one, or name the bot: telegram.bot("admin").
+No Telegram bot named `default` is registered. Registered bots: admin. Register a `default` bot, or reach another with telegram.bot(name).
 ```
 
-In order: the bot is registered but has no token (named bots read `TELEGRAM_<NAME>_TOKEN`); the name passed to `bot` is not registered; only named bots are registered, so call `bot` (the hint names the first registered bot).
+In order: the bot is registered but has no token (named bots read `TELEGRAM_<NAME>_TOKEN`); the name passed to `bot` is not registered; only named bots are registered, so use `bot`.
+
+`ctx.reply(...)`, `ctx.answer_callback()` and `telegram.username()` fail with the description alone, exactly as listed above, and so do Telegram's own refusals, such as `Bad Request: chat not found`.
+
+A direct call such as `telegram.send_message(&params).await?` returns frankenstein's error unchanged, and its text is frankenstein's `Display`, which wraps the description:
+
+```text
+Api Error ErrorResponse { ok: false, description: "Set TELEGRAM_TOKEN to use the `default` Telegram bot.", error_code: 500, parameters: None }
+```
+
+To get the description itself, match the `Api` variant:
+
+```rust
+use telegram_laravel::api::Error;
+
+match telegram.send_message(&params).await {
+    Ok(response) => println!("sent message {}", response.result.message_id),
+    Err(Error::Api(response)) => tracing::warn!("Telegram refused: {}", response.description),
+    Err(error) => return Err(error.into()),
+}
+```
 
 Tokens never appear in errors, logs or `Debug` output.
 

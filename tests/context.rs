@@ -211,3 +211,29 @@ async fn answer_callback_requires_a_callback_query(app: Application) {
     assert!(error.contains("callback query"), "{error}");
     assert!(telegram.sent("answerCallbackQuery").is_empty());
 }
+
+#[laravel::test(app = app)]
+async fn reply_errors_carry_the_plain_description(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+    let ctx = __test_context("default", telegram.bot("nope"), message(json!({"text": "hi"})));
+
+    let error = ctx.reply("hi").await.unwrap_err().to_string();
+
+    assert_eq!(
+        error,
+        "No Telegram bot named `nope` is registered. Registered bots: default."
+    );
+}
+
+#[laravel::test(app = app)]
+async fn answer_callback_errors_carry_the_plain_description(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+    let ctx = __test_context("default", telegram.bot("nope"), callback());
+
+    let error = ctx.answer_callback().await.unwrap_err().to_string();
+
+    assert_eq!(
+        error,
+        "No Telegram bot named `nope` is registered. Registered bots: default."
+    );
+}

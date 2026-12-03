@@ -134,6 +134,12 @@ async fn admin_commands_reach_the_admin_bot(app: Application) {
 }
 ```
 
-`telegram.bot(name)` fails when used if no bot has that name, so register the bot in the test application. See [multiple bots](multiple-bots.md).
+Register every bot you assert on in the test application. On a name that isn't registered, such as a typo, `sent` and the assertions panic instead of passing on an empty list, and so do assertions through `Telegram`'s dereference to the `default` client when no `default` bot is registered:
+
+```text
+No Telegram bot named `typo` is registered. Registered bots: default, admin.
+```
+
+See [multiple bots](multiple-bots.md).
 
 See also [sending](sending.md), [routing](routing.md) and [installation](installation.md) for the webhook the simulated updates use.

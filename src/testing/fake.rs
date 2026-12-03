@@ -272,7 +272,7 @@ impl FakeState {
         }
 
         Err(api_error(&format!(
-            "The Telegram fake has no response for `{method}`. Set one with telegram.respond(\"{method}\", json!({{ … }}))."
+            "The Telegram fake has no response for `{method}`. Call telegram.respond with `{method}` and the result JSON before this request."
         )))
     }
 
@@ -475,6 +475,10 @@ impl Client {
     }
 
     fn fake_state(&self) -> &FakeState {
+        if let Some(description) = &self.unregistered {
+            panic!("{description}");
+        }
+
         require_fake(&self.fake, "Telegram assertions need")
     }
 }
