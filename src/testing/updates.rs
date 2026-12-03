@@ -23,7 +23,10 @@ const ALLOW_ERRORS_HEADER: &str = "x-telegram-laravel-allow-errors";
 const DATE: u64 = 1_700_000_000;
 const BOT_USER_ID: u64 = 999;
 
-static NEXT_UPDATE_ID: AtomicU64 = AtomicU64::new(1);
+/// Where automatic update ids start, far above the small ids tests pick with `update_id`.
+const FIRST_AUTOMATIC_UPDATE_ID: u64 = 1_000_000_000;
+
+static NEXT_UPDATE_ID: AtomicU64 = AtomicU64::new(FIRST_AUTOMATIC_UPDATE_ID);
 
 /// Simulates Telegram updates in feature tests.
 pub trait TelegramTestExt {
@@ -243,6 +246,9 @@ impl UpdateBuilder<'_> {
 
     /// Sends the update with this `update_id`, such as the same id twice to see a redelivered
     /// update handled once.
+    ///
+    /// Automatic ids start at 1,000,000,000, so any id below that never collides with an update
+    /// sent without one.
     pub fn update_id(mut self, id: i64) -> Self {
         self.update_id = Some(id);
         self
@@ -566,6 +572,7 @@ mod tests {
         let second = build(&Kind::Raw(json!({"x": 1})), 1, None, None, None);
 
         assert!(second["update_id"].as_u64() > first["update_id"].as_u64());
+        assert!(first["update_id"].as_u64() >= Some(FIRST_AUTOMATIC_UPDATE_ID));
         assert_eq!(
             build(&Kind::Raw(json!({"update_id": 99})), 1, None, None, None)["update_id"],
             99

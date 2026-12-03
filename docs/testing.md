@@ -48,7 +48,7 @@ Awaiting panics, instead of sending anything, in three cases:
 | `conversation::<C>()` | Reads the saved [conversation](conversations.md) instead of sending. |
 | `menu::<M>()` | Reads the saved state of a [menu](menus.md) instead of sending. |
 | `bot("admin")` | Sends to this bot instead of `default`. It must be registered. |
-| `update_id(500)` | Sends the update with this `update_id`. Send the same id twice to test a [duplicate update](running.md#duplicate-updates), which is handled once. |
+| `update_id(500)` | Sends the update with this `update_id`. Send the same id twice to test a [duplicate update](running.md#duplicate-updates), which is handled once. Automatic ids start at 1,000,000,000, so any id below that is safe: it never collides with an update sent without one. |
 | `allow_errors()` | Returns the response even when the handler failed. |
 | `enqueue()` | Queues the update for [`telegram:run`](#polling) instead of posting it. |
 
