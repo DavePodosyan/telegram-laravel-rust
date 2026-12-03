@@ -14,6 +14,7 @@ mod edit;
 mod handler;
 mod keyboard;
 mod menu;
+mod pipeline;
 mod provider;
 mod reply;
 mod router;

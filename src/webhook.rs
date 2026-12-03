@@ -9,11 +9,10 @@ use laravel::prelude::{Inject, IntoResponse, Params, Request, Response, StatusCo
 use serde_json::Value;
 
 use crate::config::TelegramConfig;
-use crate::conversation::{handle_update, is_busy, is_cache_unavailable};
+use crate::conversation::is_busy;
 use crate::handler::run_chain;
-use crate::menu::dispatch::handle_tap;
-use crate::reply::answer_if_needed;
-use crate::router::{Bot, addressed_username};
+use crate::pipeline::{self, Outcome};
+use crate::router::Bot;
 use crate::{Context, Telegram};
 
 const SECRET_HEADER: &str = "x-telegram-bot-api-secret-token";
@@ -62,35 +61,11 @@ pub async fn webhook(
     let client = telegram.bot(&bot);
     let ctx = Context::new(bot.clone(), client.clone(), update);
 
-    let username = if addressed_username(&ctx) {
-        match client.username().await {
-            Ok(username) => Some(username),
-            Err(error) => {
-                tracing::warn!(
-                    bot,
-                    error = %error,
-                    "Couldn't get the Telegram bot's username; ignoring a command addressed to a bot"
-                );
+    let outcome = pipeline::handle(routes, ctx).await;
 
-                None
-            }
-        }
-    } else {
-        None
-    };
-
-    let result = match handle_tap(routes, ctx.clone()).await {
-        Some(result) => result,
-        None => handle_update(routes, ctx.clone(), username.as_deref()).await,
-    };
-
-    if !matches!(&result, Err(error) if is_busy(error) || is_cache_unavailable(error)) {
-        answer_if_needed(&ctx).await;
-    }
-
-    match result {
-        Ok(()) => ok(),
-        Err(error) if is_busy(&error) => {
+    match outcome {
+        Outcome::Handled => ok(),
+        Outcome::Retry(error) if is_busy(&error) => {
             tracing::warn!(
                 bot,
                 update_id,
@@ -99,7 +74,7 @@ pub async fn webhook(
 
             unavailable(&telegram, &error)
         }
-        Err(error) if is_cache_unavailable(&error) => {
+        Outcome::Retry(error) => {
             tracing::error!(
                 bot,
                 update_id,
@@ -109,14 +84,14 @@ pub async fn webhook(
 
             unavailable(&telegram, &error)
         }
-        Err(error) if telegram.is_fake() && request.header(ALLOW_ERRORS_HEADER) != Some("1") => {
+        Outcome::Failed(error) if telegram.is_fake() && request.header(ALLOW_ERRORS_HEADER) != Some("1") => {
             Ok(IntoResponse::into_response((
                 StatusCode::INTERNAL_SERVER_ERROR,
                 [(ERROR_HEADER, "1")],
                 error.to_string(),
             )))
         }
-        Err(error) => {
+        Outcome::Failed(error) => {
             tracing::error!(bot, update_id, error = %error, "Telegram handler failed");
             laravel::report(error);
 
