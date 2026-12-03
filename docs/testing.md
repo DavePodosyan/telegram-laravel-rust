@@ -27,6 +27,12 @@ The fake answers `true` for methods that return a boolean, such as `answerCallba
 
 `app.telegram()` starts a fake update. Finish it with `text`, `callback` or `update`, then `.await` it. The update goes through the real webhook route, with the bot's webhook secret, so middleware and routing run as in production. Awaiting returns the webhook's `TestResponse`.
 
+Awaiting panics, instead of sending anything, in three cases:
+
+- The fake isn't swapped in: `app.telegram() needs the fake. Swap it in first: let telegram = app.swap(Telegram::fake());`. Without the fake, handler errors would be silent `200`s and requests could reach Telegram.
+- None of `text`, `callback` or `update` was called.
+- The JSON passed to `update` doesn't deserialize into `api::updates::Update`, such as a message without a `chat`. The panic shows the serde error and the update. Call `allow_errors()` to post it anyway and assert on the status, as Telegram would see it.
+
 | Method | Effect |
 | --- | --- |
 | `text("/start")` | A text message. Text starting with `/` carries a `bot_command` entity. |
@@ -116,7 +122,7 @@ To assert on the failure instead, call `allow_errors()`. The update then gets th
 app.telegram().text("/boom").allow_errors().await.assert_ok();
 ```
 
-Other failures, such as a rejected secret or a malformed update, are returned as the response without panicking, so you can assert their status.
+Other failures, such as a rejected secret, are returned as the response without panicking, so you can assert their status. A malformed update panics before it is posted, unless you call `allow_errors()`.
 
 ## Several bots
 

@@ -56,10 +56,28 @@ impl Bot {
     }
 
     /// Runs `handler` for a new message that starts with `/name`, such as `/name args` or `/name@this_bot`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `name` is empty, starts with `/`, or contains `@` or whitespace.
     pub fn command<H, A>(&mut self, name: &str, handler: H) -> &mut Route
     where
         H: Handler<A>,
     {
+        if let Some(bare) = name.strip_prefix('/') {
+            let bare = bare.split(['@', ' ']).next().unwrap_or(bare);
+
+            panic!(
+                "Telegram command `{name}` starts with `/`. Pass the name without the slash: bot.command(`{bare}`, ..)."
+            );
+        }
+
+        if name.is_empty() || name.contains(|c: char| c == '@' || c.is_whitespace()) {
+            panic!(
+                "Telegram command `{name}` isn't a command name. Pass one word without `/`, `@` or spaces, such as `start`; /start@this_bot matches it too."
+            );
+        }
+
         self.add(Kind::Command(name.to_owned()), handler)
     }
 
@@ -71,7 +89,7 @@ impl Bot {
         self.add(Kind::Message, handler)
     }
 
-    /// Runs `handler` for a callback query whose data starts with `prefix`.
+    /// Runs `handler` for a callback query whose data starts with `prefix`. An empty prefix matches every callback query with data.
     pub fn callback<H, A>(&mut self, prefix: &str, handler: H) -> &mut Route
     where
         H: Handler<A>,
@@ -88,10 +106,19 @@ impl Bot {
     }
 
     /// Runs `handler` for an update no other route matched, wherever this is registered.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the bot already has a fallback.
     pub fn fallback<H, A>(&mut self, handler: H) -> &mut Route
     where
         H: Handler<A>,
     {
+        assert!(
+            self.fallback.is_none(),
+            "A bot can have one fallback, and this one already has one. Remove the extra bot.fallback(..) call, or use bot.update(..) for a route that sees every update."
+        );
+
         let route = self.route(Kind::Update, handler);
 
         self.fallback.insert(route)
@@ -612,6 +639,48 @@ mod tests {
         assert!(bot.find(&addressed, None).is_none());
         assert!(bot.find(&plain, None).is_some());
         assert!(bot.find(&addressed, USERNAME).is_some());
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "Telegram command `/start` starts with `/`. Pass the name without the slash: bot.command(`start`, ..)."
+    )]
+    fn command_names_reject_a_leading_slash() {
+        Bot::new().command("/start", start);
+    }
+
+    #[test]
+    fn command_names_reject_at_signs_whitespace_and_empty_names() {
+        for name in ["", "start@my_bot", "start now", "start\n", " start"] {
+            let message = std::panic::catch_unwind(|| {
+                Bot::new().command(name, start);
+            })
+            .expect_err(name);
+            let message = message.downcast_ref::<String>().unwrap();
+
+            assert!(
+                message.starts_with(&format!("Telegram command `{name}` isn't a command name.")),
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "A bot can have one fallback")]
+    fn a_second_fallback_panics() {
+        let mut bot = Bot::new();
+        bot.fallback(one);
+        bot.fallback(two);
+    }
+
+    #[laravel::test(app = app)]
+    async fn an_empty_callback_prefix_matches_every_callback_with_data(app: Application) {
+        let mut bot = Bot::new();
+        bot.callback("", tagged);
+
+        let found = bot.find(&context(&app, callback(Some("x:1"))), USERNAME).unwrap();
+        assert_eq!(found.callback_data.as_deref(), Some("x:1"));
+        assert!(!matches(&bot, &context(&app, callback(None))));
     }
 
     #[laravel::test(app = app)]

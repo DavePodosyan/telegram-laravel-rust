@@ -163,10 +163,57 @@ async fn allow_errors_returns_the_response(app: Application) {
 }
 
 #[laravel::test(app = app)]
-async fn other_failures_are_returned_not_panicked(app: Application) {
+async fn allow_errors_posts_unreadable_updates_as_is(app: Application) {
     app.swap(Telegram::fake());
 
-    app.telegram().update(json!([1])).await.assert_status(400);
+    app.telegram()
+        .update(json!([1]))
+        .allow_errors()
+        .await
+        .assert_status(400);
+    app.telegram()
+        .update(json!({"a_future_kind": {}}))
+        .allow_errors()
+        .await
+        .assert_status(200);
+}
+
+#[laravel::test(app = app)]
+#[should_panic(
+    expected = "The simulated update isn't a Telegram update this version of frankenstein understands: missing field `chat`"
+)]
+async fn unreadable_updates_panic_with_the_reason(app: Application) {
+    app.swap(Telegram::fake());
+
+    app.telegram()
+        .update(json!({"message": {"message_id": 1, "date": 1700000000, "text": "/start"}}))
+        .await;
+}
+
+#[laravel::test(app = app)]
+#[should_panic(expected = "\"text\": \"/start\"")]
+async fn unreadable_update_panics_show_the_update(app: Application) {
+    app.swap(Telegram::fake());
+
+    app.telegram()
+        .update(json!({"message": {"message_id": 1, "date": 1700000000, "text": "/start"}}))
+        .await;
+}
+
+#[laravel::test(app = app)]
+#[should_panic(
+    expected = "app.telegram() needs the fake. Swap it in first: let telegram = app.swap(Telegram::fake());"
+)]
+async fn simulated_updates_need_the_fake(app: Application) {
+    app.telegram().text("/start").await;
+}
+
+#[laravel::test(app = app)]
+#[should_panic(expected = "Call .text(..), .callback(..) or .update(..) before awaiting.")]
+async fn simulated_updates_need_content(app: Application) {
+    app.swap(Telegram::fake());
+
+    app.telegram().await;
 }
 
 #[laravel::test(app = production)]

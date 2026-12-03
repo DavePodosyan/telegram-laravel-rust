@@ -36,14 +36,18 @@ pub async fn webhook(
 
     let (update_id, update) = parse_update(&request)?;
 
-    let Some(update) = update else {
-        tracing::debug!(
-            bot,
-            update_id,
-            "Ignoring a Telegram update this version of frankenstein doesn't know"
-        );
+    let update = match update {
+        Ok(update) => update,
+        Err(error) => {
+            tracing::debug!(
+                bot,
+                update_id,
+                error = %error,
+                "Ignoring a Telegram update frankenstein couldn't read"
+            );
 
-        return ok();
+            return ok();
+        }
     };
 
     let client = telegram.bot(&bot);
@@ -146,8 +150,8 @@ fn same(expected: &str, given: &str) -> bool {
     differences == 0
 }
 
-/// The `update_id`, and the update itself unless frankenstein doesn't know its kind.
-fn parse_update(request: &Request) -> laravel::Result<(i64, Option<Update>)> {
+/// The `update_id`, and the update itself, or why frankenstein couldn't read it.
+fn parse_update(request: &Request) -> laravel::Result<(i64, Result<Update, serde_json::Error>)> {
     let body = request.content().map(|bytes| bytes.as_ref()).unwrap_or_default();
     let value: Value = serde_json::from_slice(body).map_err(|_| laravel::abort(400))?;
 
@@ -157,5 +161,5 @@ fn parse_update(request: &Request) -> laravel::Result<(i64, Option<Update>)> {
         .and_then(Value::as_i64)
         .ok_or_else(|| laravel::abort(400))?;
 
-    Ok((update_id, serde_json::from_value(value).ok()))
+    Ok((update_id, serde_json::from_value(value)))
 }

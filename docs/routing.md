@@ -41,16 +41,17 @@ Each method returns the `Route`, so you can chain `.when(...)` onto it.
 
 - `command` and `message` match only `Update.message`, which is a new message in a private chat or a group. Edited messages, channel posts and business messages aren't matched, so editing an old `/start` message doesn't run the command again. To handle those, use `bot.update(h).when(...)` and look at `ctx.update()`.
 - A command is the first whitespace-delimited word of the message's text, starting with `/`. Pass the name without the slash. Command names are case-sensitive: `command("start")` matches `/start` but not `/Start` or `/started`.
+- Registering a command name that is empty, starts with `/`, or contains `@` or whitespace panics when the routes are built, with a hint. `command("/start")` and `command("start@my_bot")` are mistakes: pass `"start"`.
 - A caption is never a command. A photo captioned `/start` matches `message`, not `command`.
 - `/start@this_bot` matches when the name after `@` equals the bot's username, ignoring case. `/start@other_bot` matches no `command` route, and counts as a plain message for `message`.
 - Text that starts with `/` and isn't addressed to another bot is a command, so `bot.message(h)` doesn't see `/unknown`. Register a `fallback` to answer unknown commands.
 - `ctx.command_args()` is the text after the command word, trimmed. It is `None` when nothing follows, so `/start`, `/start   ` and `/start@this_bot` have no arguments, and `/start a b` has `a b`. The arguments may start on the next line.
-- A `callback` route matches when the query's data starts with the prefix, and `ctx.callback_data()` is the rest, which can be an empty string. A callback query without data never matches.
+- A `callback` route matches when the query's data starts with the prefix, and `ctx.callback_data()` is the rest, which can be an empty string. A callback query without data never matches. An empty prefix, `callback("", h)`, matches every callback query that has data.
 - `update` and `fallback` match anything.
 
 ## Order
 
-Routes are tried in the order they're registered, and the first match runs. Only one route runs per update. The fallback is always tried last, wherever you register it, so a specific route registered after it still wins. When nothing matches and there's no fallback, the update is ignored.
+Routes are tried in the order they're registered, and the first match runs. Only one route runs per update. The fallback is always tried last, wherever you register it, so a specific route registered after it still wins. When nothing matches and there's no fallback, the update is ignored. A bot has at most one fallback: registering a second one panics.
 
 ## Filtering with `when`
 

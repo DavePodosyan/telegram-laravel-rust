@@ -6,6 +6,9 @@ use laravel::Application;
 use laravel::testing::{MakesHttpRequests, TestResponse};
 use serde_json::{Value, json};
 
+use frankenstein::updates::Update;
+
+use crate::Telegram;
 use crate::config::TelegramConfig;
 
 const SECRET_HEADER: &str = "x-telegram-bot-api-secret-token";
@@ -35,7 +38,7 @@ impl TelegramTestExt for Application {
             from: 1001,
             chat: None,
             allow_errors: false,
-            kind: Kind::Raw(json!({})),
+            kind: None,
         }
     }
 }
@@ -57,7 +60,7 @@ pub struct UpdateBuilder<'a> {
     from: u64,
     chat: Option<i64>,
     allow_errors: bool,
-    kind: Kind,
+    kind: Option<Kind>,
 }
 
 impl UpdateBuilder<'_> {
@@ -69,19 +72,19 @@ impl UpdateBuilder<'_> {
 
     /// Sends a text message. A text starting with `/` carries a `bot_command` entity.
     pub fn text(mut self, text: &str) -> Self {
-        self.kind = Kind::Text(text.to_owned());
+        self.kind = Some(Kind::Text(text.to_owned()));
         self
     }
 
     /// Sends a button press with this callback data, on a message from the bot.
     pub fn callback(mut self, data: &str) -> Self {
-        self.kind = Kind::Callback(data.to_owned());
+        self.kind = Some(Kind::Callback(data.to_owned()));
         self
     }
 
     /// Sends this update as is. An `update_id` is added when it has none.
     pub fn update(mut self, update: Value) -> Self {
-        self.kind = Kind::Raw(update);
+        self.kind = Some(Kind::Raw(update));
         self
     }
 
@@ -149,7 +152,12 @@ impl<'a> IntoFuture for UpdateBuilder<'a> {
     type IntoFuture = Pin<Box<dyn Future<Output = TestResponse> + Send + 'a>>;
 
     fn into_future(self) -> Self::IntoFuture {
-        let update = build(&self.kind, self.from, self.chat);
+        let Some(kind) = &self.kind else {
+            panic!(
+                "app.telegram() has no update to send. Call .text(..), .callback(..) or .update(..) before awaiting."
+            );
+        };
+        let update = build(kind, self.from, self.chat);
         let config = self.app.config().section::<TelegramConfig>();
 
         let Some(bot) = config.bot(&self.bot) else {
@@ -166,6 +174,15 @@ impl<'a> IntoFuture for UpdateBuilder<'a> {
             );
         };
 
+        if !self.allow_errors
+            && let Err(error) = serde_json::from_value::<Update>(update.clone())
+        {
+            panic!(
+                "The simulated update isn't a Telegram update this version of frankenstein understands: {error}\n\nUpdate: {}\n\nCall .allow_errors() to post it anyway.",
+                pretty(&update)
+            );
+        }
+
         let mut request = self.app.post(format!("/api/telegram/{}/webhook", self.bot));
 
         if let Some(secret) = bot.webhook_secret() {
@@ -178,21 +195,31 @@ impl<'a> IntoFuture for UpdateBuilder<'a> {
 
         let request = request.json(&update);
         let allow_errors = self.allow_errors;
+        let app = self.app;
 
         Box::pin(async move {
+            // Without the fake, handler errors become silent 200s and requests could reach Telegram.
+            if !app.resolve::<Telegram>().await.is_fake() {
+                panic!("app.telegram() needs the fake. Swap it in first: let telegram = app.swap(Telegram::fake());");
+            }
+
             let response = request.await;
 
             if !allow_errors && response.header(ERROR_HEADER).is_some() {
                 panic!(
                     "The Telegram handler failed: {}\n\nUpdate: {}",
                     response.text(),
-                    serde_json::to_string_pretty(&update).unwrap_or_default()
+                    pretty(&update)
                 );
             }
 
             response
         })
     }
+}
+
+fn pretty(update: &Value) -> String {
+    serde_json::to_string_pretty(update).unwrap_or_default()
 }
 
 #[cfg(test)]
