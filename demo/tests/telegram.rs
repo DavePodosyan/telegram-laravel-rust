@@ -199,8 +199,11 @@ async fn settings_menu_switches_language(app: Application) {
     app.telegram().tap(SettingsAction::Languages).await;
     assert_eq!(last_edit(&telegram), "Pick a language");
 
+    telegram.assert_sent("editMessageText", |p| {
+        p["reply_markup"].to_string().contains("✓ English")
+    });
+
     app.telegram().tap(SettingsAction::Pick(Lang::De)).await;
-    app.telegram().tap(SettingsAction::Back).await;
 
     assert!(last_edit(&telegram).starts_with("Language: Deutsch"));
     let settings = app.telegram().menu::<Settings>().await.expect("the menu is open");

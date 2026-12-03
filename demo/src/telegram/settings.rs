@@ -52,9 +52,14 @@ impl Menu for Settings {
     type Action = SettingsAction;
 
     fn render(&self) -> View<SettingsAction> {
-        let (status, toggle) = match self.notifications {
-            true => ("on", "Turn notifications off"),
-            false => ("off", "Turn notifications on"),
+        let (status, toggle) = if self.notifications {
+            ("on", "Turn notifications off")
+        } else {
+            ("off", "Turn notifications on")
+        };
+        let pick = |lang: Lang| {
+            let mark = if lang == self.lang { "✓ " } else { "" };
+            action(format!("{mark}{}", lang.name()), SettingsAction::Pick(lang))
         };
 
         match self.screen {
@@ -63,10 +68,7 @@ impl Menu for Settings {
                 .row([action(toggle, SettingsAction::ToggleNotifications)])
                 .row([action("Done", SettingsAction::Done)]),
             Screen::Languages => View::new("Pick a language")
-                .row([
-                    action("English", SettingsAction::Pick(Lang::En)),
-                    action("Deutsch", SettingsAction::Pick(Lang::De)),
-                ])
+                .row([pick(Lang::En), pick(Lang::De)])
                 .row([action("Back", SettingsAction::Back)]),
         }
     }
@@ -74,7 +76,10 @@ impl Menu for Settings {
     async fn tap(&mut self, _: Context, action: SettingsAction) -> laravel::Result<MenuFlow> {
         match action {
             SettingsAction::Languages => self.screen = Screen::Languages,
-            SettingsAction::Pick(lang) => self.lang = lang,
+            SettingsAction::Pick(lang) => {
+                self.lang = lang;
+                self.screen = Screen::Main;
+            }
             SettingsAction::ToggleNotifications => self.notifications = !self.notifications,
             SettingsAction::Back => self.screen = Screen::Main,
             SettingsAction::Done => return Ok(MenuFlow::Close),
