@@ -6,16 +6,19 @@ use async_trait::async_trait;
 use frankenstein::AsyncTelegramApi;
 use frankenstein::client_reqwest::Bot as ReqwestBot;
 use frankenstein::response::{ErrorResponse, MethodResponse};
-use frankenstein::types::BotFullInfo;
+use frankenstein::types::{BotFullInfo, ChatId};
+use laravel::rate_limit::TooManyAttempts;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::sync::OnceCell;
 
 use crate::config::env_prefix;
+use crate::pacing::{self, Chat};
 use crate::testing::fake::FakeState;
 
 /// One Bot API request on its way to Telegram.
+#[derive(Clone)]
 pub(crate) struct Call {
     pub method: String,
     pub params: Value,
@@ -152,6 +155,8 @@ pub struct Client {
     configured_username: Option<String>,
     pub(crate) fake: Option<Arc<FakeState>>,
     pub(crate) unregistered: Option<String>,
+    /// Whether this client's transport paces calls to Telegram's flood limits.
+    pub(crate) paced: bool,
 }
 
 impl Client {
@@ -168,6 +173,7 @@ impl Client {
             configured_username,
             fake,
             unregistered: None,
+            paced: false,
         }
     }
 
@@ -182,6 +188,31 @@ impl Client {
         }
 
         self.username.get_or_try_init(|| self.fetch_username()).await.cloned()
+    }
+
+    /// Whether a message to `chat_id` fits Telegram's flood limits now, without counting one.
+    ///
+    /// Calls wait for the limits on their own, up to the bot's `max_wait`. A queued job that would
+    /// rather go back on the queue than wait checks first, and `??` releases it until the limit
+    /// allows it:
+    ///
+    /// ```no_run
+    /// # async fn handle(telegram: &telegram_laravel::Telegram) -> laravel::Result<()> {
+    /// telegram.pace(42).await??;
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// With pacing off, every chat fits.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the cache store can't be read.
+    pub async fn pace(&self, chat_id: impl Into<ChatId>) -> laravel::Result<Result<(), TooManyAttempts>> {
+        if !self.paced {
+            return Ok(Ok(()));
+        }
+
+        pacing::check(&self.bot, &Chat::from(chat_id.into()), true).await
     }
 
     async fn fetch_username(&self) -> laravel::Result<String> {

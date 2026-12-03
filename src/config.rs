@@ -1,4 +1,5 @@
 use std::fmt;
+use std::time::Duration;
 
 /// The settings of one Telegram bot.
 #[derive(Clone)]
@@ -7,6 +8,11 @@ pub struct BotConfig {
     pub token: Option<String>,
     pub webhook_secret: Option<String>,
     pub username: Option<String>,
+    /// Whether calls are paced to Telegram's flood limits. `TELEGRAM_PACING=false` turns it off.
+    pub pacing: bool,
+    /// The longest a call, or a whole update, waits for pacing and 429 retries. From
+    /// `TELEGRAM_MAX_WAIT`, in seconds; 10 by default.
+    pub max_wait: Duration,
 }
 
 impl BotConfig {
@@ -31,6 +37,8 @@ impl fmt::Debug for BotConfig {
             .field("token", &self.token().map(|_| "[redacted]"))
             .field("webhook_secret", &self.webhook_secret().map(|_| "[redacted]"))
             .field("username", &self.username)
+            .field("pacing", &self.pacing)
+            .field("max_wait", &self.max_wait)
             .finish()
     }
 }

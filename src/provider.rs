@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use laravel::config::{Config, Env};
 use laravel::container::Container;
@@ -13,6 +14,7 @@ use crate::telegram::Telegram;
 use crate::webhook::{Routers, webhook};
 
 const TESTING_WEBHOOK_SECRET: &str = "telegram-laravel-testing-secret";
+const DEFAULT_MAX_WAIT: u64 = 10;
 
 /// Registers the application's Telegram bots.
 #[derive(Default)]
@@ -58,6 +60,10 @@ impl ServiceProvider for TelegramServiceProvider {
                     username: read("USERNAME")
                         .map(|username| username.strip_prefix('@').unwrap_or(&username).to_owned())
                         .filter(|username| !username.is_empty()),
+                    pacing: env.get::<bool>(&format!("{prefix}PACING")).unwrap_or(true),
+                    max_wait: Duration::from_secs(
+                        env.get::<u64>(&format!("{prefix}MAX_WAIT")).unwrap_or(DEFAULT_MAX_WAIT),
+                    ),
                 }
             })
             .collect();

@@ -15,6 +15,7 @@ mod edit;
 mod handler;
 mod keyboard;
 mod menu;
+mod pacing;
 mod pipeline;
 mod polling;
 mod provider;

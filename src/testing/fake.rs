@@ -4,12 +4,13 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
-use frankenstein::response::ErrorResponse;
+use frankenstein::response::{ErrorResponse, ResponseParameters};
 use frankenstein::types::{BotFullInfo, Chat, ChatType, Message};
 use serde_json::{Value, json};
 
 use crate::client::{Call, Client, Transport, api_error};
 use crate::config::TelegramConfig;
+use crate::pacing::{PacedTransport, Waiter};
 use crate::telegram::Telegram;
 
 /// Methods whose successful response is `true`.
@@ -175,11 +176,14 @@ struct SentMessage {
     buttons: Vec<String>,
 }
 
-/// A Telegram error the fake answers with: `error_code` and `description`.
+/// A Telegram error the fake answers with: `error_code`, `description` and maybe `retry_after`,
+/// for every call, or for the next `times` calls.
 #[derive(Clone)]
 struct Failure {
     code: u16,
     description: String,
+    retry_after: Option<u16>,
+    times: Option<usize>,
 }
 
 /// The message a test's button press lands on.
@@ -199,6 +203,8 @@ pub(crate) struct FakeState {
     next_update_id: Mutex<i64>,
     /// Updates waiting for a bot's `getUpdates`, by bot.
     queued: Mutex<Vec<(String, Value)>>,
+    /// The waits of the paced fake, in order.
+    waits: Mutex<Vec<Duration>>,
 }
 
 impl FakeState {
@@ -343,33 +349,82 @@ impl FakeState {
         let failure = Failure {
             code,
             description: description.to_owned(),
+            retry_after: None,
+            times: None,
         };
 
+        self.set_failure(bot, method, failure);
+    }
+
+    fn fail_with_retry_after(&self, bot: Option<&str>, method: &str, retry_after: u32, times: usize) {
+        let retry_after = u16::try_from(retry_after).unwrap_or(u16::MAX);
+        let failure = Failure {
+            code: 429,
+            description: format!("Too Many Requests: retry after {retry_after}"),
+            retry_after: Some(retry_after),
+            times: Some(times),
+        };
+
+        if times > 0 {
+            self.set_failure(bot, method, failure);
+        }
+    }
+
+    fn set_failure(&self, bot: Option<&str>, method: &str, failure: Failure) {
         self.failures
             .lock()
             .unwrap()
             .insert((bot.map(str::to_owned), method.to_owned()), failure);
     }
 
-    /// The failure set for `method` on this bot, else on every bot.
-    fn failure(&self, bot: &str, method: &str) -> Option<Failure> {
-        let failures = self.failures.lock().unwrap();
+    /// The failure set for `method` on this bot, else on every bot, using up one of its times.
+    fn take_failure(&self, bot: &str, method: &str) -> Option<Failure> {
+        let mut failures = self.failures.lock().unwrap();
+        let key = [Some(bot.to_owned()), None]
+            .into_iter()
+            .map(|bot| (bot, method.to_owned()))
+            .find(|key| failures.contains_key(key))?;
+        let failure = failures.get_mut(&key)?;
+        let taken = failure.clone();
 
-        failures
-            .get(&(Some(bot.to_owned()), method.to_owned()))
-            .or_else(|| failures.get(&(None, method.to_owned())))
-            .cloned()
+        if let Some(times) = &mut failure.times {
+            *times -= 1;
+            if *times == 0 {
+                failures.remove(&key);
+            }
+        }
+
+        Some(taken)
+    }
+
+    fn record_wait(&self, duration: Duration) {
+        self.waits.lock().unwrap().push(duration);
+    }
+
+    fn waits(&self) -> Vec<Duration> {
+        self.waits.lock().unwrap().clone()
+    }
+
+    fn assert_waited(&self, at_least: Duration) {
+        let waits = self.waits();
+
+        if !waits.iter().any(|wait| *wait >= at_least) {
+            panic!("Expected the Telegram fake to wait at least {at_least:?}, but it waited: {waits:?}");
+        }
     }
 
     fn result(&self, bot: &str, call: &Call) -> Result<Value, frankenstein::Error> {
         let method = call.method.as_str();
 
-        if let Some(failure) = self.failure(bot, method) {
+        if let Some(failure) = self.take_failure(bot, method) {
             return Err(frankenstein::Error::Api(ErrorResponse {
                 ok: false,
                 description: failure.description,
                 error_code: failure.code.into(),
-                parameters: None,
+                parameters: failure.retry_after.map(|retry_after| ResponseParameters {
+                    migrate_to_chat_id: None,
+                    retry_after: Some(retry_after),
+                }),
             }));
         }
 
@@ -635,6 +690,21 @@ impl Transport for FakeTransport {
     }
 }
 
+/// The paced fake's waits: recorded, and spent by moving the test application's clock, which the
+/// rate limiter reads, instead of sleeping.
+struct Travel {
+    app: laravel::Application,
+    state: Arc<FakeState>,
+}
+
+#[async_trait]
+impl Waiter for Travel {
+    async fn wait(&self, duration: Duration) {
+        self.state.record_wait(duration);
+        self.app.travel(duration);
+    }
+}
+
 impl Telegram {
     /// A `Telegram` that records requests instead of sending them.
     ///
@@ -650,20 +720,53 @@ impl Telegram {
             "Telegram::fake() needs the test application. Call it inside a #[laravel::test]."
         );
 
-        let state = Arc::new(FakeState::default());
+        Self::faked(Arc::new(FakeState::default()), None)
+    }
+
+    /// This fake, with each bot's calls paced to Telegram's flood limits and Telegram's 429s
+    /// retried, as in production: `app.swap(Telegram::fake().paced(&app))`.
+    ///
+    /// Waits don't sleep. They move `app`'s clock forward instead, and are recorded for
+    /// [`waits`](Telegram::waits) and [`assert_waited`](Telegram::assert_waited). Bots with
+    /// `TELEGRAM_PACING=false` stay unpaced.
+    ///
+    /// # Panics
+    ///
+    /// Panics when this isn't the fake.
+    #[must_use]
+    pub fn paced(self, app: &laravel::Application) -> Telegram {
+        let Some(state) = self.fake else {
+            panic!("Telegram::paced() needs the fake. Swap it in with: app.swap(Telegram::fake().paced(&app));");
+        };
+        let waiter = Arc::new(Travel {
+            app: app.clone(),
+            state: Arc::clone(&state),
+        });
+
+        Self::faked(state, Some(waiter))
+    }
+
+    fn faked(state: Arc<FakeState>, waiter: Option<Arc<dyn Waiter>>) -> Telegram {
         let config = laravel::config();
 
         Telegram::assemble(config.section::<TelegramConfig>(), Some(Arc::clone(&state)), |bot| {
-            let transport = Arc::new(FakeTransport {
+            let fake: Arc<dyn Transport> = Arc::new(FakeTransport {
                 state: Arc::clone(&state),
             });
+            let transport = match &waiter {
+                Some(waiter) if bot.pacing => Arc::new(PacedTransport::new(fake, bot.max_wait, Arc::clone(waiter))),
+                _ => fake,
+            };
 
-            Client::new(
+            let mut client = Client::new(
                 &bot.name,
                 transport,
                 bot.username().map(str::to_owned),
                 Some(Arc::clone(&state)),
-            )
+            );
+            client.paced = waiter.is_some() && bot.pacing;
+
+            client
         })
     }
 
@@ -690,6 +793,41 @@ impl Telegram {
     /// Panics when this isn't the fake.
     pub fn fail(&self, method: &str, code: u16, description: &str) {
         require_fake(&self.fake, "Telegram::fail() needs").fail_with(None, method, code, description);
+    }
+
+    /// Makes every bot's next `times` calls to `method` fail with Telegram's flood error: a 429 whose
+    /// `parameters.retry_after` is `retry_after` seconds. Later calls go through.
+    ///
+    /// The [paced](Telegram::paced) fake retries them as production does.
+    ///
+    /// # Panics
+    ///
+    /// Panics when this isn't the fake.
+    pub fn fail_with_retry_after(&self, method: &str, retry_after: u32, times: usize) {
+        require_fake(&self.fake, "Telegram::fail_with_retry_after() needs").fail_with_retry_after(
+            None,
+            method,
+            retry_after,
+            times,
+        );
+    }
+
+    /// The waits of the [paced](Telegram::paced) fake, in order: for pacing and for 429 retries.
+    ///
+    /// # Panics
+    ///
+    /// Panics when this isn't the fake.
+    pub fn waits(&self) -> Vec<Duration> {
+        require_fake(&self.fake, "Telegram assertions need").waits()
+    }
+
+    /// Asserts that the [paced](Telegram::paced) fake waited at least `at_least` once.
+    ///
+    /// # Panics
+    ///
+    /// Panics when no wait was that long, listing the waits. Also panics when this isn't the fake.
+    pub fn assert_waited(&self, at_least: Duration) {
+        require_fake(&self.fake, "Telegram assertions need").assert_waited(at_least);
     }
 
     /// The requests sent to `method` through any bot.
@@ -763,6 +901,17 @@ impl Client {
     pub fn fail(&self, method: &str, code: u16, description: &str) {
         self.fake_state()
             .fail_with(Some(self.bot_name()), method, code, description);
+    }
+
+    /// Makes this bot's next `times` calls to `method` fail with Telegram's flood error: a 429 whose
+    /// `parameters.retry_after` is `retry_after` seconds. Later calls go through.
+    ///
+    /// # Panics
+    ///
+    /// Panics when this isn't the fake.
+    pub fn fail_with_retry_after(&self, method: &str, retry_after: u32, times: usize) {
+        self.fake_state()
+            .fail_with_retry_after(Some(self.bot_name()), method, retry_after, times);
     }
 
     /// The requests sent to `method` through this bot.

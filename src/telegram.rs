@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use crate::client::{Client, HttpTransport, Transport, UnavailableTransport};
 use crate::config::{BotConfig, TelegramConfig, env_prefix};
+use crate::pacing::{PacedTransport, Sleep};
 use crate::testing::fake::FakeState;
 
 /// Sends Telegram requests from anywhere in the application.
@@ -21,6 +22,11 @@ impl Telegram {
     pub(crate) fn from_config(config: &TelegramConfig) -> Self {
         Self::assemble(config, None, |bot| {
             let transport: Arc<dyn Transport> = match bot.token() {
+                Some(token) if bot.pacing => Arc::new(PacedTransport::new(
+                    Arc::new(HttpTransport::new(token)),
+                    bot.max_wait,
+                    Arc::new(Sleep),
+                )),
                 Some(token) => Arc::new(HttpTransport::new(token)),
                 None => Arc::new(UnavailableTransport::new(format!(
                     "Set {}TOKEN to use the `{}` Telegram bot.",
@@ -29,7 +35,10 @@ impl Telegram {
                 ))),
             };
 
-            Client::new(&bot.name, transport, bot.username().map(str::to_owned), None)
+            let mut client = Client::new(&bot.name, transport, bot.username().map(str::to_owned), None);
+            client.paced = bot.pacing && bot.token().is_some();
+
+            client
         })
     }
 

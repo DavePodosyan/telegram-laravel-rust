@@ -3,6 +3,7 @@ use std::future::Future;
 use crate::Context;
 use crate::conversation::{handle_update, is_busy, is_cache_unavailable};
 use crate::menu::dispatch::handle_tap;
+use crate::pacing::Budget;
 use crate::reply::answer_if_needed;
 use crate::router::{Bot, addressed_username};
 
@@ -62,9 +63,10 @@ pub(crate) async fn handle(routes: &Bot, ctx: Context) -> Outcome {
     .await
 }
 
-/// The scope one update runs in; the wait budget will cover the whole update here.
+/// Runs one update's work with a single wait budget, so its paced waits and 429 retries together
+/// stay within the bot's `max_wait` and a webhook reply stays well inside the route timeout.
 pub(crate) async fn within_update<F: Future>(f: F) -> F::Output {
-    f.await
+    Budget::scope(f).await
 }
 
 #[cfg(test)]
