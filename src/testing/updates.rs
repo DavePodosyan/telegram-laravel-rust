@@ -264,21 +264,15 @@ fn build(kind: &Kind, from: u64, chat: Option<i64>, topic: Option<i32>, tapped: 
 
 impl UpdateBuilder<'_> {
     /// Queues the update for the bot's next `getUpdates` instead of posting it, for testing
-    /// `telegram:run`, and returns its `update_id`. Each fake numbers its queued updates from `1`.
+    /// `telegram:run`, and returns its `update_id`. Queued and posted updates share one sequence
+    /// of ids, so no two are taken for duplicates.
     ///
     /// # Panics
     ///
     /// Panics without the fake or an update, or when the bot isn't registered.
     pub async fn enqueue(self) -> i64 {
         let telegram = self.app.resolve::<Telegram>().await;
-        let (fake, mut update) = self.prepare(&telegram, "enqueueing");
-        let has_id =
-            self.update_id.is_some() || matches!(&self.kind, Some(Kind::Raw(raw)) if raw.get("update_id").is_some());
-
-        if !has_id {
-            update["update_id"] = fake.next_update_id().into();
-        }
-
+        let (fake, update) = self.prepare(&telegram, "enqueueing");
         let id = update["update_id"].as_i64().unwrap_or_default();
         fake.enqueue(&self.bot, update);
 

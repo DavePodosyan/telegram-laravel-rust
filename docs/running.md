@@ -208,7 +208,7 @@ Before an update is routed, its id is claimed in the cache as `running` for 60 s
 
 A copy that arrives while the first is still `running` is retried rather than skipped: the webhook answers `503` so Telegram resends it later, and `telegram:run` backs off and tries again, as it does for a busy conversation. If the first copy ends up retried, the resend is handled; if it ends `done`, the resend is skipped. An update is never lost because a copy of it was seen.
 
-A process that crashes or is killed mid-handler leaves its claim `running` until it expires after 60 seconds, and Telegram's resend after that is handled. A crash after a handler's side effects but before the update is marked `done` can run the handler again, so make lasting side effects safe to repeat by keying them on an id from the update, such as a payment's `telegram_payment_charge_id`.
+A handler that is cut off leaves its claim `running` until it expires after 60 seconds: a process that crashes or is killed, or a webhook request stopped by the route's 30-second timeout. Telegram's resends get `503` until the claim expires, and the resend after that runs the handler again. A crash after a handler's side effects but before the update is marked `done` can run the handler again, so make lasting side effects safe to repeat by keying them on an id from the update, such as a payment's `telegram_payment_charge_id`.
 
 The claims live in the application's cache, so every process handling a bot, web servers and pollers alike, must share the store, such as `CACHE_STORE=database` or `redis`. The in-memory `array` store protects one process only. If the cache fails, the update is handled anyway and a warning is logged.
 

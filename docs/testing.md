@@ -206,7 +206,7 @@ async fn polling_answers_ping(app: Application) {
 }
 ```
 
-`enqueue()` returns the update's `update_id`. Each fake numbers its queued updates from `1`, unless `update_id` sets one or the JSON passed to `update` has its own. The fake reports no webhook to `getWebhookInfo`, so `telegram:run` starts. Call `respond("getWebhookInfo", json!({"url": "https://example.com/hook"}))` to test the refusal. Handler errors don't fail the test here, since the poller logs and reports them as in production.
+`enqueue()` returns the update's `update_id`. Queued and posted updates draw their ids from one increasing sequence, unless `update_id` sets one or the JSON passed to `update` has its own, so a test that does both never has an update skipped as a [duplicate](running.md#duplicate-updates). The fake reports no webhook to `getWebhookInfo`, so `telegram:run` starts. Call `respond("getWebhookInfo", json!({"url": "https://example.com/hook"}))` to test the refusal. Handler errors don't fail the test here, since the poller logs and reports them as in production.
 
 ## Pacing
 

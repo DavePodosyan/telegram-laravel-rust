@@ -200,7 +200,6 @@ pub(crate) struct FakeState {
     failures: Mutex<HashMap<(Option<String>, String), Failure>>,
     next_message_id: Mutex<i32>,
     messages: Mutex<Vec<SentMessage>>,
-    next_update_id: Mutex<i64>,
     /// Updates waiting for a bot's `getUpdates`, by bot.
     queued: Mutex<Vec<(String, Value)>>,
     /// The waits of the paced fake, in order.
@@ -218,12 +217,6 @@ impl FakeState {
 
     fn next_message_id(&self) -> i32 {
         let mut id = self.next_message_id.lock().unwrap();
-        *id += 1;
-        *id
-    }
-
-    pub(crate) fn next_update_id(&self) -> i64 {
-        let mut id = self.next_update_id.lock().unwrap();
         *id += 1;
         *id
     }

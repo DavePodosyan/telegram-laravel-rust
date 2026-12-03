@@ -298,3 +298,16 @@ impl Write for Logs {
         Ok(())
     }
 }
+
+#[laravel::test(app = app)]
+async fn posted_and_queued_updates_both_run(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/ping").await.assert_ok();
+    app.telegram().text("/ping").enqueue().await;
+    app.command("telegram:run --once").await.assert_successful();
+    app.telegram().text("/ping").await.assert_ok();
+
+    assert_eq!(Runs::total(&app).await, 3);
+    telegram.assert_sent_times("sendMessage", 3);
+}
