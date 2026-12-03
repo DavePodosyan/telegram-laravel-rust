@@ -8,8 +8,9 @@ use serde_json::{Value, json};
 
 use frankenstein::updates::Update;
 
-use crate::Telegram;
 use crate::config::TelegramConfig;
+use crate::conversation::store::{self, ConversationKey};
+use crate::{Conversation, Telegram};
 
 const SECRET_HEADER: &str = "x-telegram-bot-api-secret-token";
 const ERROR_HEADER: &str = "x-telegram-laravel-error";
@@ -98,6 +99,30 @@ impl UpdateBuilder<'_> {
     pub fn chat(mut self, chat_id: i64) -> Self {
         self.chat = Some(chat_id);
         self
+    }
+
+    /// The saved `C` conversation of this builder's bot, sender and chat (outside forum topics), if one is active.
+    ///
+    /// # Panics
+    ///
+    /// Panics when another conversation is saved for them, or the saved state no longer fits `C`.
+    pub async fn conversation<C: Conversation>(self) -> Option<C> {
+        let key = ConversationKey::new(&self.bot, self.chat.unwrap_or(self.from as i64), 0, self.from);
+        let saved = store::load(&key).await.expect("the saved conversation should load")?;
+
+        assert!(
+            saved.name == C::NAME,
+            "Expected the `{}` conversation, but `{}` is active.",
+            C::NAME,
+            saved.name,
+        );
+
+        Some(serde_json::from_value(saved.state).unwrap_or_else(|error| {
+            panic!(
+                "The saved `{}` conversation doesn't match its fields: {error}.",
+                C::NAME
+            )
+        }))
     }
 
     /// Returns the response even when the handler failed, as it would in production.

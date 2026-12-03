@@ -8,6 +8,8 @@ pub use frankenstein as api;
 mod client;
 mod config;
 mod context;
+#[allow(dead_code)]
+mod conversation;
 mod handler;
 mod provider;
 mod reply;
@@ -19,6 +21,7 @@ mod webhook;
 pub use client::Client;
 pub use config::{BotConfig, TelegramConfig};
 pub use context::Context;
+pub use conversation::{Conversation, Ended, Flow};
 pub use handler::{Handler, IntoHandlerResult, Middleware, Next};
 pub use provider::TelegramServiceProvider;
 pub use reply::{AnswerCallbackBuilder, IntoReplyMarkup, ReplyBuilder};
@@ -28,6 +31,6 @@ pub use testing::SentCall;
 
 /// What a route file needs: `use telegram_laravel::prelude::*;`.
 pub mod prelude {
-    pub use crate::{Bot, Context, Next, Telegram};
+    pub use crate::{Bot, Context, Conversation, Ended, Flow, Next, Telegram};
     pub use laravel::prelude::Inject;
 }

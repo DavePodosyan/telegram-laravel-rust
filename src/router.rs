@@ -1,13 +1,17 @@
 use frankenstein::updates::UpdateContent;
 
-use crate::Context;
+use std::collections::HashMap;
+
+use crate::conversation::Registered;
 use crate::handler::{ErasedHandler, ErasedMiddleware, Handler, Middleware, erase_handler, erase_middleware};
+use crate::{Context, Conversation};
 
 /// Collects the handlers of one bot.
 pub struct Bot {
     routes: Vec<Route>,
     fallback: Option<Route>,
     middleware: Vec<ErasedMiddleware>,
+    conversations: HashMap<&'static str, Registered>,
 }
 
 /// A function that declares a bot's handlers.
@@ -52,6 +56,7 @@ impl Bot {
             routes: Vec::new(),
             fallback: None,
             middleware: Vec::new(),
+            conversations: HashMap::new(),
         }
     }
 
@@ -133,6 +138,28 @@ impl Bot {
             bot: self,
             middleware: Some(erase_middleware(middleware)),
         }
+    }
+
+    /// Registers a conversation, behind the middleware registered before this call.
+    ///
+    /// # Panics
+    ///
+    /// Panics when this bot already has a conversation with the same `NAME`.
+    pub fn conversation<C: Conversation>(&mut self) -> &mut Self {
+        let registered = Registered::new::<C>(self.middleware.clone());
+
+        assert!(
+            self.conversations.insert(C::NAME, registered).is_none(),
+            "Two conversations are named `{}`. Give each conversation its own `NAME`.",
+            C::NAME,
+        );
+
+        self
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn registered(&self, name: &str) -> Option<&Registered> {
+        self.conversations.get(name)
     }
 
     fn add<H, A>(&mut self, kind: Kind, handler: H) -> &mut Route
@@ -292,11 +319,12 @@ mod tests {
 
     use laravel::prelude::Inject;
     use laravel::testing::prelude::*;
+    use serde::{Deserialize, Serialize};
     use serde_json::{Value, json};
 
     use super::*;
     use crate::handler::run_chain;
-    use crate::{Next, Telegram, TelegramServiceProvider};
+    use crate::{Flow, Next, Telegram, TelegramServiceProvider};
 
     const USERNAME: Option<&str> = Some("default_test_bot");
 
@@ -311,6 +339,56 @@ mod tests {
         fn entries(&self) -> Vec<String> {
             self.0.lock().unwrap().clone()
         }
+    }
+
+    #[derive(Serialize, Deserialize)]
+    struct First;
+
+    #[derive(Serialize, Deserialize)]
+    struct Second;
+
+    macro_rules! conversation {
+        ($type:ident, $name:literal) => {
+            impl Conversation for $type {
+                const NAME: &'static str = $name;
+
+                async fn start(&mut self, _: Context) -> laravel::Result<Flow> {
+                    Ok(Flow::Wait)
+                }
+
+                async fn handle(&mut self, _: Context) -> laravel::Result<Flow> {
+                    Ok(Flow::Wait)
+                }
+            }
+        };
+    }
+
+    conversation!(First, "signup");
+    conversation!(Second, "signup");
+
+    #[derive(Serialize, Deserialize)]
+    struct Named;
+
+    conversation!(Named, "c");
+
+    #[test]
+    #[should_panic(expected = "named `signup`. Give each conversation its own `NAME`")]
+    fn registering_two_conversations_with_one_name_panics() {
+        let mut bot = Bot::new();
+
+        bot.conversation::<First>().conversation::<Second>();
+    }
+
+    #[test]
+    fn conversations_capture_middleware_registered_before_them() {
+        let mut bot = Bot::new();
+
+        bot.conversation::<Named>();
+        bot.middleware(guard);
+        bot.conversation::<First>();
+
+        assert_eq!(bot.registered("c").unwrap().middleware.len(), 0);
+        assert_eq!(bot.registered("signup").unwrap().middleware.len(), 1);
     }
 
     fn noop(_: &mut Bot) {}

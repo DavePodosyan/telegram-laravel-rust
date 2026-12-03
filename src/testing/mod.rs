@@ -28,3 +28,10 @@ pub fn __test_context(bot: &str, client: Client, update: serde_json::Value) -> C
 pub fn __test_with_match(ctx: &Context, command_args: Option<&str>, callback_data: Option<&str>) -> Context {
     ctx.with_match(command_args.map(str::to_owned), callback_data.map(str::to_owned))
 }
+
+/// Conversation internals, for this package's own tests.
+#[doc(hidden)]
+pub mod __conversation {
+    pub use crate::conversation::store::{delete, load, save};
+    pub use crate::conversation::{ConversationKey, Saved};
+}
