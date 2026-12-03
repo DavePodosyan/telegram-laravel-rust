@@ -7,7 +7,7 @@ async fn start_greets_the_user(app: Application) {
     app.telegram().text("/start").await;
 
     telegram.assert_sent("sendMessage", |p| {
-        p["chat_id"] == 1001 && p["text"].as_str().is_some_and(|text| text.contains("Test"))
+        p["chat_id"] == 1001 && p["text"] == "Hello, Test! Press the button to play ping-pong."
     });
 }
 
@@ -76,4 +76,25 @@ async fn updates_without_a_sender_still_reach_the_fallback(app: Application) {
         .await;
 
     telegram.assert_sent("sendMessage", |p| p["chat_id"] == -100);
+}
+
+#[laravel::test]
+async fn saying_hi_gets_a_greeting(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("Hi").await;
+
+    telegram.assert_sent("sendMessage", |p| p["text"] == "Hello, Test!");
+}
+
+#[laravel::test]
+async fn other_messages_are_not_greeted(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("hill").await;
+
+    telegram.assert_sent("sendMessage", |p| {
+        p["text"].as_str().is_some_and(|text| text.starts_with("Commands:"))
+    });
+    telegram.assert_sent_times("sendMessage", 1);
 }

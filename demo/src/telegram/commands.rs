@@ -1,14 +1,27 @@
 use telegram_laravel::Context;
 use telegram_laravel::api::types::{InlineKeyboardButton, InlineKeyboardMarkup};
+use telegram_laravel::prelude::Inject;
 
+use super::greeter::Greeter;
 use super::middleware::DemoUser;
 
-pub async fn start(ctx: Context) -> laravel::Result<()> {
+pub async fn start(ctx: Context, greeter: Inject<Greeter>) -> laravel::Result<()> {
     let user = ctx.get::<DemoUser>()?;
 
-    ctx.reply(format!("Hello, {}! Press the button to play ping-pong.", user.name))
-        .keyboard(ping_button())
-        .await?;
+    ctx.reply(format!(
+        "{} Press the button to play ping-pong.",
+        greeter.greet(&user.name)
+    ))
+    .keyboard(ping_button())
+    .await?;
+
+    Ok(())
+}
+
+pub async fn hello(ctx: Context, greeter: Inject<Greeter>) -> laravel::Result<()> {
+    let user = ctx.get::<DemoUser>()?;
+
+    ctx.reply(greeter.greet(&user.name)).await?;
 
     Ok(())
 }
@@ -34,8 +47,10 @@ pub async fn pong(ctx: Context) -> laravel::Result<()> {
 }
 
 pub async fn help(ctx: Context) -> laravel::Result<()> {
-    ctx.reply("Commands:\n/start - say hello\n/echo <text> - repeat the text\n/ping - show the ping button")
-        .await?;
+    ctx.reply(
+        "Commands:\n/start - say hello\n/echo <text> - repeat the text\n/ping - show the ping button\nOr just say hi.",
+    )
+    .await?;
 
     Ok(())
 }

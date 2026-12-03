@@ -9,6 +9,8 @@ pub fn routes(bot: &mut Bot) {
     bot.command("echo", commands::echo);
     bot.command("ping", commands::ping);
     bot.callback("demo:ping", commands::pong);
+    bot.message(commands::hello)
+        .when(|ctx| ctx.text().is_some_and(|text| text.trim().eq_ignore_ascii_case("hi")));
 
     bot.fallback(commands::help);
 }
