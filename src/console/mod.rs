@@ -1,4 +1,5 @@
 mod commands;
+mod install;
 mod run;
 mod webhook;
 

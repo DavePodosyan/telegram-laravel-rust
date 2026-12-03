@@ -389,6 +389,15 @@ impl Bot {
         }
     }
 
+    /// Whether the bot handles nothing: no routes, fallback, conversations, menus or payment routes.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.routes.is_empty()
+            && self.fallback.is_none()
+            && self.conversations.is_empty()
+            && self.menus.is_empty()
+            && self.payments.is_empty()
+    }
+
     /// The commands `telegram:commands:sync` puts in the bot's menu: every command route with a
     /// description, as `(name, description)` in registration order.
     pub(crate) fn menu_commands(&self) -> Vec<(String, String)> {

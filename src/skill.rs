@@ -3,7 +3,6 @@
 pub(crate) struct SkillFile {
     pub path: &'static str,
     pub contents: &'static str,
-    #[expect(dead_code, reason = "read by telegram:install")]
     pub executable: bool,
 }
 

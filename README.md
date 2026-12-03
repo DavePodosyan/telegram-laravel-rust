@@ -16,6 +16,8 @@ use telegram_laravel::TelegramServiceProvider;
 providers.add(TelegramServiceProvider::routes(routes::telegram::routes));
 ```
 
+With the provider registered, `laravel telegram:install` gives your coding agent a skill for this package in `.agents/skills/telegram-laravel/`.
+
 ```rust
 // src/routes/telegram.rs
 use telegram_laravel::prelude::*;

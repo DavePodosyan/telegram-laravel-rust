@@ -69,6 +69,8 @@ const APIS: &[&str] = &[
     ".when(",
     ".description(",
     "ctx.reply(",
+    "`ctx.set` / `ctx.get`",
+    "laravel::config().section::<T>()",
     "ctx.from()",
     "ctx.text()",
     "ctx.message()",
@@ -175,6 +177,9 @@ where
     let _ = Keyboard::new().row([Button::data("Yes", T::default())]);
 
     ctx.from()?;
+    ctx.set(42_u32);
+    ctx.get::<u32>()?;
+    let _ = laravel::config().section::<telegram_laravel::TelegramConfig>();
     ctx.data::<T>()?;
     ctx.edit("Thanks").await?;
     ctx.open(M::default()).await?;
@@ -228,6 +233,7 @@ fn skill_names_only_real_commands() {
         .collect();
 
     for command in [
+        "telegram:install",
         "telegram:run",
         "telegram:webhook:set",
         "telegram:webhook:info",

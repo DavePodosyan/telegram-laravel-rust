@@ -26,6 +26,14 @@ pub fn configure() -> ApplicationBuilder {
 }
 ```
 
+Install the agent skill, so coding agents such as Claude Code or Codex build the bot from this version's docs instead of guessing:
+
+```shell
+laravel telegram:install
+```
+
+It writes `SKILL.md` and `scripts/docs-path.sh` to `.agents/skills/telegram-laravel/`, next to the framework's skills, and lists the setup the bot still needs. The command exists only once the application uses the crate, so register the provider first. The skill points at the crate's docs through `cargo metadata` and copies none of them. After upgrading the crate, run `laravel telegram:install --force` to replace the skill with the new version's; without `--force`, a file that differs from this version's skill, because you edited it or it's from an older version, stops the command before it writes anything.
+
 Create a bot with [@BotFather](https://t.me/BotFather) and add its settings to `.env`:
 
 ```ini
