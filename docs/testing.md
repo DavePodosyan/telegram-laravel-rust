@@ -25,12 +25,12 @@ The fake answers `true` for methods that return a boolean, such as `answerCallba
 
 ## Simulating updates
 
-`app.telegram()` starts a fake update. Finish it with `text`, `callback`, `tap` or `update`, then `.await` it. The update goes through the real webhook route, with the bot's webhook secret, so middleware and routing run as in production. Awaiting returns the webhook's `TestResponse`.
+`app.telegram()` starts a fake update. Finish it with `text`, `callback`, `tap`, a [payment](payments.md#testing) or `update`, then `.await` it. The update goes through the real webhook route, with the bot's webhook secret, so middleware and routing run as in production. Awaiting returns the webhook's `TestResponse`.
 
 Awaiting panics, instead of sending anything, in three cases:
 
 - The fake isn't swapped in: `app.telegram() needs the fake. Swap it in first: let telegram = app.swap(Telegram::fake());`. Without the fake, handler errors would be silent `200`s and requests could reach Telegram.
-- None of `text`, `callback`, `tap` or `update` was called.
+- None of `text`, `callback`, `tap`, `pre_checkout`, `successful_payment`, `refunded_payment` or `update` was called.
 - The JSON passed to `update` doesn't deserialize into `api::updates::Update`, such as a message without a `chat`. The panic shows the serde error and the update. Call `allow_errors()` to post it anyway and assert on the status, as Telegram would see it.
 
 | Method | Effect |
@@ -38,6 +38,9 @@ Awaiting panics, instead of sending anything, in three cases:
 | `text("/start")` | A text message. Text starting with `/` carries a `bot_command` entity. |
 | `callback("vote:yes")` | A button press with this raw callback data, on a message from the bot. |
 | `tap(value)` | Presses the button carrying this [typed value](buttons.md). See [buttons and menus](#buttons-and-menus). |
+| `pre_checkout(payload, stars)` | A pre-checkout query for an invoice carrying this [payload](payments.md). |
+| `successful_payment(payload, stars)` | A message with a `successful_payment` whose charge id is `charge-<update_id>`. |
+| `refunded_payment(payload, stars)` | A message with a `refunded_payment` whose charge id is `charge-<update_id>`. |
 | `update(json!({ ... }))` | Sends this update as is. An `update_id` is added when it has none. |
 | `from(42)` | The sender's user id. Defaults to `1001`. |
 | `chat(-100)` | The chat id. Defaults to the sender's id. A negative id is a group the sender writes in. |
@@ -77,6 +80,8 @@ Under the fake, a bot's username is `<bot>_test_bot`, such as `default_test_bot`
 | `assert_not_sent(method)` | `method` was never called. |
 | `assert_sent_in_order(&[methods])` | The methods were called in this order, with any other calls between them. |
 | `assert_nothing_sent()` | No call was made. |
+| `assert_approved()` | A pre-checkout query was approved. See [payments](payments.md#testing). |
+| `assert_declined(reason)` | A pre-checkout query was declined with this reason. |
 | `sent(method)` | Returns the `Vec<SentCall>` for `method`, each with `bot`, `method` and `params`. |
 
 The `check` receives the call's params as a `&serde_json::Value`, so compare with `p["chat_id"] == 42`. Methods are the Bot API names, in camel case: `sendMessage`, `answerCallbackQuery`.

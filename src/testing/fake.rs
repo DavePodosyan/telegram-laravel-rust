@@ -311,6 +311,31 @@ impl FakeState {
         }
     }
 
+    fn assert_approved(&self, bot: Option<&str>) {
+        if !self.answers(bot).any(|params| params["ok"] == true) {
+            self.fail(bot, "to approve a pre-checkout query, but it didn't.".to_owned());
+        }
+    }
+
+    fn assert_declined(&self, bot: Option<&str>, reason: &str) {
+        if !self
+            .answers(bot)
+            .any(|params| params["ok"] == false && params["error_message"] == reason)
+        {
+            self.fail(
+                bot,
+                format!("to decline a pre-checkout query with \"{reason}\", but it didn't."),
+            );
+        }
+    }
+
+    /// The params of every `answerPreCheckoutQuery`.
+    fn answers(&self, bot: Option<&str>) -> impl Iterator<Item = Value> {
+        self.calls(bot, "answerPreCheckoutQuery")
+            .into_iter()
+            .map(|call| call.params)
+    }
+
     fn in_scope(&self, bot: Option<&str>) -> Vec<SentCall> {
         let sent = self.sent.lock().unwrap();
 
@@ -880,6 +905,26 @@ impl Telegram {
     pub fn assert_nothing_sent(&self) {
         require_fake(&self.fake, "Telegram assertions need").assert_nothing_sent(None);
     }
+
+    /// Asserts that some bot approved a pre-checkout query: `answerPreCheckoutQuery` with `ok`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when none was approved, listing every call made. Also panics when this isn't the fake.
+    pub fn assert_approved(&self) {
+        require_fake(&self.fake, "Telegram assertions need").assert_approved(None);
+    }
+
+    /// Asserts that some bot declined a pre-checkout query with `reason`, the `error_message` the
+    /// person sees.
+    ///
+    /// # Panics
+    ///
+    /// Panics when none was declined with that reason, listing every call made. Also panics when
+    /// this isn't the fake.
+    pub fn assert_declined(&self, reason: &str) {
+        require_fake(&self.fake, "Telegram assertions need").assert_declined(None, reason);
+    }
 }
 
 impl Client {
@@ -961,6 +1006,24 @@ impl Client {
     /// Panics when it sent a request. Also panics when this isn't the fake.
     pub fn assert_nothing_sent(&self) {
         self.fake_state().assert_nothing_sent(Some(self.bot_name()));
+    }
+
+    /// Asserts that this bot approved a pre-checkout query.
+    ///
+    /// # Panics
+    ///
+    /// Panics when it didn't, listing this bot's calls. Also panics when this isn't the fake.
+    pub fn assert_approved(&self) {
+        self.fake_state().assert_approved(Some(self.bot_name()));
+    }
+
+    /// Asserts that this bot declined a pre-checkout query with `reason`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when it didn't, listing this bot's calls. Also panics when this isn't the fake.
+    pub fn assert_declined(&self, reason: &str) {
+        self.fake_state().assert_declined(Some(self.bot_name()), reason);
     }
 
     fn fake_state(&self) -> &FakeState {

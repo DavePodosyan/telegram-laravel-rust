@@ -5,6 +5,7 @@ use crate::conversation::{handle_update, is_busy, is_cache_unavailable};
 use crate::dedupe::{self, Claim, InFlight};
 use crate::menu::dispatch::handle_tap;
 use crate::pacing::Budget;
+use crate::payments::routes::{self as payments, is_pre_checkout};
 use crate::reply::answer_if_needed;
 use crate::router::{Bot, addressed_username};
 
@@ -20,7 +21,7 @@ pub(crate) enum Outcome {
 }
 
 impl Outcome {
-    fn from_result(result: laravel::Result<()>) -> Self {
+    pub(crate) fn from_result(result: laravel::Result<()>) -> Self {
         match result {
             Ok(()) => Self::Handled,
             Err(error) if is_busy(&error) || is_cache_unavailable(&error) => Self::Retry(error),
@@ -45,6 +46,8 @@ pub(crate) async fn handle(routes: &Bot, ctx: Context) -> Outcome {
 
             Outcome::Handled
         }
+        // The running copy answers the query, and Telegram won't wait for a resend.
+        Claim::InFlight if is_pre_checkout(&ctx) => Outcome::Handled,
         Claim::InFlight => Outcome::Retry(InFlight.into()),
         Claim::Fresh => {
             let outcome = route(routes, ctx).await;
@@ -56,10 +59,15 @@ pub(crate) async fn handle(routes: &Bot, ctx: Context) -> Outcome {
     }
 }
 
-/// Routes one update: a menu tap, else the conversation or a route, then the automatic answer for
-/// a callback query nothing answered (except when the update must be retried).
+/// Routes one update: a pre-checkout query or payment to the payment routes only, else a menu
+/// tap, else the conversation or a route, then the automatic answer for a callback query nothing
+/// answered (except when the update must be retried).
 async fn route(routes: &Bot, ctx: Context) -> Outcome {
     within_update(async {
+        if let Some(outcome) = payments::handle(routes, &ctx).await {
+            return outcome;
+        }
+
         let username = if addressed_username(&ctx) {
             match ctx.api().username().await {
                 Ok(username) => Some(username),

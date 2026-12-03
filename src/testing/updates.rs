@@ -11,6 +11,7 @@ use frankenstein::updates::Update;
 use crate::config::TelegramConfig;
 use crate::conversation::store::{self, ConversationKey};
 use crate::menu::store::{self as menu_store, MenuKey};
+use crate::payments::{Payload, encode_payload};
 use crate::testing::fake::{FakeState, Tapped};
 use crate::{CallbackData, Conversation, Menu, Telegram, callback_data};
 
@@ -29,7 +30,10 @@ pub trait TelegramTestExt {
     /// Starts a fake update for the `default` bot, from user `1001` named "Test" in their private chat.
     ///
     /// Finish it with [`text`](UpdateBuilder::text), [`callback`](UpdateBuilder::callback),
-    /// [`tap`](UpdateBuilder::tap) or [`update`](UpdateBuilder::update), then `.await` it.
+    /// [`tap`](UpdateBuilder::tap), [`pre_checkout`](UpdateBuilder::pre_checkout),
+    /// [`successful_payment`](UpdateBuilder::successful_payment),
+    /// [`refunded_payment`](UpdateBuilder::refunded_payment) or [`update`](UpdateBuilder::update),
+    /// then `.await` it.
     fn telegram(&self) -> UpdateBuilder<'_>;
 }
 
@@ -52,7 +56,16 @@ enum Kind {
     Text(String),
     Callback(String),
     Tap(String),
+    PreCheckout { payload: String, stars: u32 },
+    Paid { payload: String, stars: u32 },
+    Refunded { payload: String, stars: u32 },
     Raw(Value),
+}
+
+impl Kind {
+    fn is_payment(&self) -> bool {
+        matches!(self, Self::Paid { .. } | Self::Refunded { .. })
+    }
 }
 
 /// A fake update posted to a bot's webhook when awaited.
@@ -103,6 +116,47 @@ impl UpdateBuilder<'_> {
         let data = callback_data::encode(&value).unwrap_or_else(|error| panic!("Can't tap the button: {error}"));
 
         self.kind = Some(Kind::Tap(data));
+        self
+    }
+
+    /// Sends a pre-checkout query for an invoice of `stars` Telegram Stars carrying `payload`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `payload` can't be encoded, with the reason.
+    pub fn pre_checkout(mut self, payload: impl Payload, stars: u32) -> Self {
+        self.kind = Some(Kind::PreCheckout {
+            payload: encoded(&payload),
+            stars,
+        });
+        self
+    }
+
+    /// Sends a message with a `successful_payment` of `stars` Telegram Stars carrying `payload`.
+    /// Its `telegram_payment_charge_id` is `charge-<update_id>`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `payload` can't be encoded, with the reason.
+    pub fn successful_payment(mut self, payload: impl Payload, stars: u32) -> Self {
+        self.kind = Some(Kind::Paid {
+            payload: encoded(&payload),
+            stars,
+        });
+        self
+    }
+
+    /// Sends a message with a `refunded_payment` of `stars` Telegram Stars carrying `payload`.
+    /// Its `telegram_payment_charge_id` is `charge-<update_id>`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `payload` can't be encoded, with the reason.
+    pub fn refunded_payment(mut self, payload: impl Payload, stars: u32) -> Self {
+        self.kind = Some(Kind::Refunded {
+            payload: encoded(&payload),
+            stars,
+        });
         self
     }
 
@@ -201,6 +255,10 @@ impl UpdateBuilder<'_> {
     }
 }
 
+fn encoded(payload: &impl Payload) -> String {
+    encode_payload(payload).unwrap_or_else(|error| panic!("Can't build the payment update: {error}"))
+}
+
 /// The update JSON for `kind`. A button press lands on `tapped`, or message `1` with no text.
 fn build(kind: &Kind, from: u64, chat: Option<i64>, topic: Option<i32>, tapped: Option<&Tapped>) -> Value {
     let user = json!({"id": from, "is_bot": false, "first_name": "Test"});
@@ -230,6 +288,23 @@ fn build(kind: &Kind, from: u64, chat: Option<i64>, topic: Option<i32>, tapped: 
                 "from": {"id": BOT_USER_ID, "is_bot": true, "first_name": "Bot"},
             },
         }}),
+        Kind::PreCheckout { payload, stars } => json!({"pre_checkout_query": {
+            "id": "1", "from": user, "currency": "XTR", "total_amount": stars, "invoice_payload": payload,
+        }}),
+        Kind::Paid { payload, stars } => json!({"message": {
+            "message_id": 1, "date": DATE, "chat": chat, "from": user,
+            "successful_payment": {
+                "currency": "XTR", "total_amount": stars, "invoice_payload": payload,
+                "telegram_payment_charge_id": "", "provider_payment_charge_id": "",
+            },
+        }}),
+        Kind::Refunded { payload, stars } => json!({"message": {
+            "message_id": 1, "date": DATE, "chat": chat, "from": user,
+            "refunded_payment": {
+                "currency": "XTR", "total_amount": stars, "invoice_payload": payload,
+                "telegram_payment_charge_id": "",
+            },
+        }}),
         Kind::Raw(update) => update.clone(),
     };
 
@@ -243,9 +318,9 @@ fn build(kind: &Kind, from: u64, chat: Option<i64>, topic: Option<i32>, tapped: 
     }
 
     let message = match kind {
-        Kind::Text(_) => update.get_mut("message"),
+        Kind::Text(_) | Kind::Paid { .. } | Kind::Refunded { .. } => update.get_mut("message"),
         Kind::Callback(_) | Kind::Tap(_) => update.pointer_mut("/callback_query/message"),
-        Kind::Raw(_) => None,
+        Kind::PreCheckout { .. } | Kind::Raw(_) => None,
     };
 
     if let (Some(topic), Some(message)) = (topic, message.and_then(Value::as_object_mut)) {
@@ -258,8 +333,24 @@ fn build(kind: &Kind, from: u64, chat: Option<i64>, topic: Option<i32>, tapped: 
             .entry("update_id")
             .or_insert_with(|| NEXT_UPDATE_ID.fetch_add(1, Ordering::Relaxed).into());
     }
+    if kind.is_payment() {
+        name_charge(&mut update);
+    }
 
     update
+}
+
+/// Names a payment's charge after the update: `charge-<update_id>`.
+fn name_charge(update: &mut Value) {
+    let charge = format!("charge-{}", update["update_id"]);
+
+    for payment in ["successful_payment", "refunded_payment"] {
+        if let Some(payment) = update.pointer_mut(&format!("/message/{payment}"))
+            && let Some(payment) = payment.as_object_mut()
+        {
+            payment.insert("telegram_payment_charge_id".to_owned(), charge.clone().into());
+        }
+    }
 }
 
 impl UpdateBuilder<'_> {
@@ -284,7 +375,7 @@ impl UpdateBuilder<'_> {
     fn prepare<'t>(&self, telegram: &'t Telegram, action: &str) -> (&'t FakeState, Value) {
         let Some(kind) = &self.kind else {
             panic!(
-                "app.telegram() has no update to send. Call .text(..), .callback(..), .tap(..) or .update(..) before {action}."
+                "app.telegram() has no update to send. Call .text(..), .callback(..), .tap(..), .pre_checkout(..), .successful_payment(..), .refunded_payment(..) or .update(..) before {action}."
             );
         };
         let config = self.app.config().section::<TelegramConfig>();
@@ -316,6 +407,9 @@ impl UpdateBuilder<'_> {
 
         if let Some(id) = self.update_id {
             update["update_id"] = id.into();
+            if kind.is_payment() {
+                name_charge(&mut update);
+            }
         }
 
         if !self.allow_errors

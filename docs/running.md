@@ -126,7 +126,7 @@ Telegram limits how fast a bot sends, and answers `429 Too Many Requests` past t
 | 3 messages every 3 seconds | Each private chat (a positive `chat_id`). |
 | 20 messages a minute | Each group or channel (a negative `chat_id`, or an `@username`). |
 
-Only calls that create messages count toward a chat's limit: the `send*` methods (except `sendChatAction` and drafts such as `sendMessageDraft`, which update a message rather than create one), `copyMessage`, `copyMessages`, `forwardMessage` and `forwardMessages`. Edits, deletes and chat actions count only toward the overall limit, so a reply followed by edits or a menu redraw never waits on the chat. Calls without a `chat_id`, such as `answerCallbackQuery`, aren't paced.
+Only calls that create messages count toward a chat's limit: the `send*` methods (except `sendChatAction` and drafts such as `sendMessageDraft`, which update a message rather than create one), `copyMessage`, `copyMessages`, `forwardMessage` and `forwardMessages`. Edits, deletes and chat actions count only toward the overall limit, so a reply followed by edits or a menu redraw never waits on the chat. Calls without a `chat_id`, such as `answerCallbackQuery`, aren't paced. The answer to a [pre-checkout query](payments.md#checking-before-the-charge) never waits and isn't retried after a `429`, but counts toward the 30 a second.
 
 The counts live in the application's cache. Use a store every process shares, such as `CACHE_STORE=database` or `redis`, so the web server, queue workers and poller count together. If the cache fails, calls go out unpaced and a warning is logged.
 
@@ -206,7 +206,7 @@ Before an update is routed, its id is claimed in the cache as `running` for 60 s
 - Handled, or its handler failed: the id is kept as `done` for 24 hours, as long as Telegram keeps an undelivered update. A copy arriving later is skipped with a `debug` log. A failed handler is reported once, not run again.
 - Retried, because the person's conversation or menu was busy or the cache failed before a handler ran: the claim is dropped, so Telegram's resend is handled.
 
-A copy that arrives while the first is still `running` is retried rather than skipped: the webhook answers `503` so Telegram resends it later, and `telegram:run` backs off and tries again, as it does for a busy conversation. If the first copy ends up retried, the resend is handled; if it ends `done`, the resend is skipped. An update is never lost because a copy of it was seen.
+A copy that arrives while the first is still `running` is retried rather than skipped: the webhook answers `503` so Telegram resends it later, and `telegram:run` backs off and tries again, as it does for a busy conversation. If the first copy ends up retried, the resend is handled; if it ends `done`, the resend is skipped. An update is never lost because a copy of it was seen. A pre-checkout query is the exception: a copy that finds the first still `running` is dropped, since the first answers it and Telegram won't wait for a resend.
 
 A handler that is cut off leaves its claim `running` until it expires after 60 seconds: a process that crashes or is killed, or a webhook request stopped by the route's 30-second timeout. Telegram's resends get `503` until the claim expires, and the resend after that runs the handler again. A crash after a handler's side effects but before the update is marked `done` can run the handler again, so make lasting side effects safe to repeat by keying them on an id from the update, such as a payment's `telegram_payment_charge_id`.
 

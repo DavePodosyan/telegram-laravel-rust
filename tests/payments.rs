@@ -6,10 +6,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use std::sync::Arc;
+use std::time::Duration;
 
+use laravel::cache;
+use telegram_laravel::api::AsyncTelegramApi;
+use telegram_laravel::api::methods::SendMessageParams;
 use telegram_laravel::payments::{Payload, decode_payload, encode_payload};
-use telegram_laravel::testing::__test_context;
-use telegram_laravel::{Bot, Button, Context, Keyboard, Telegram, TelegramServiceProvider};
+use telegram_laravel::testing::{__test_context, TelegramTestExt};
+use telegram_laravel::{
+    Bot, Button, Context, Conversation, Flow, Keyboard, Telegram, TelegramServiceProvider, decline, start,
+};
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 enum Order {
@@ -193,3 +199,342 @@ async fn invoice_link_and_refund(app: Application) {
         params["user_id"] == 1001 && params["telegram_payment_charge_id"] == "ch_1"
     });
 }
+
+#[derive(Serialize, Deserialize, Debug)]
+struct Gift;
+
+impl Payload for Gift {
+    const PREFIX: &'static str = "order";
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct Survey {
+    answers: u32,
+}
+
+impl Conversation for Survey {
+    const NAME: &'static str = "survey";
+    const CAPTURES_EVERYTHING: bool = true;
+
+    async fn start(&mut self, _: Context) -> laravel::Result<Flow> {
+        Ok(Flow::Wait)
+    }
+
+    async fn handle(&mut self, ctx: Context) -> laravel::Result<Flow> {
+        self.answers += 1;
+        ctx.reply("survey").await?;
+
+        Ok(Flow::Wait)
+    }
+}
+
+async fn approve(_: Context) -> laravel::Result<()> {
+    Ok(())
+}
+
+async fn sold_out(_: Context) -> laravel::Result<()> {
+    Err(decline("Sold out, sorry"))
+}
+
+async fn broken(_: Context) -> laravel::Result<()> {
+    Err(laravel::abort(500))
+}
+
+async fn slow(_: Context) -> laravel::Result<()> {
+    tokio::time::sleep(Duration::from_secs(30)).await;
+
+    Ok(())
+}
+
+async fn deliver(ctx: Context) -> laravel::Result<()> {
+    let order: Order = ctx.payload()?;
+    let payment = ctx.payment()?;
+    ctx.reply(format!(
+        "{order:?} {} {}",
+        payment.total_amount, payment.telegram_payment_charge_id
+    ))
+    .await?;
+
+    Ok(())
+}
+
+async fn refunded(ctx: Context) -> laravel::Result<()> {
+    let order: Order = ctx.payload()?;
+    ctx.reply(format!("refunded {order:?}")).await?;
+
+    Ok(())
+}
+
+async fn fallback(ctx: Context) -> laravel::Result<()> {
+    ctx.reply("fallback").await?;
+
+    Ok(())
+}
+
+fn with_routes(routes: fn(&mut Bot)) -> Application {
+    configure(TelegramServiceProvider::routes(routes)).create()
+}
+
+fn checked() -> Application {
+    with_routes(|bot| {
+        bot.pre_checkout::<Order, _>(approve);
+    })
+}
+
+fn declining() -> Application {
+    with_routes(|bot| {
+        bot.pre_checkout::<Order, _>(sold_out);
+    })
+}
+
+fn failing() -> Application {
+    with_routes(|bot| {
+        bot.pre_checkout::<Order, _>(broken);
+    })
+}
+
+fn slow_check() -> Application {
+    with_routes(|bot| {
+        bot.pre_checkout::<Order, _>(slow);
+    })
+}
+
+fn paying() -> Application {
+    with_routes(|bot| {
+        bot.command("survey", start::<Survey>);
+        bot.conversation::<Survey>();
+        bot.paid::<Order, _>(deliver);
+        bot.refunded::<Order, _>(refunded);
+        bot.fallback(fallback);
+    })
+}
+
+fn fallback_only() -> Application {
+    with_routes(|bot| {
+        bot.fallback(fallback);
+    })
+}
+
+fn two_types_one_prefix() -> Application {
+    with_routes(|bot| {
+        bot.paid::<Order, _>(approve);
+        bot.paid::<Gift, _>(approve);
+    })
+}
+
+fn one_prefix_per_kind() -> Application {
+    with_routes(|bot| {
+        bot.pre_checkout::<Order, _>(approve);
+        bot.paid::<Gift, _>(approve);
+        bot.paid::<Gift, _>(approve);
+    })
+}
+
+fn texts(telegram: &Telegram) -> Vec<String> {
+    telegram
+        .sent("sendMessage")
+        .iter()
+        .map(|call| call.params["text"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+#[laravel::test(app = app)]
+async fn unrouted_pre_checkout_is_approved(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().pre_checkout(Order::Pro, 250).await.assert_ok();
+
+    telegram.assert_approved();
+    telegram.assert_sent_times("answerPreCheckoutQuery", 1);
+}
+
+#[laravel::test(app = checked)]
+async fn passing_check_approves(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().pre_checkout(Order::Credits(5), 250).await.assert_ok();
+
+    telegram.assert_approved();
+    telegram.assert_sent_times("answerPreCheckoutQuery", 1);
+}
+
+#[laravel::test(app = checked)]
+async fn payload_of_another_type_is_approved_unchecked(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram()
+        .pre_checkout(Note { text: "hi".into() }, 250)
+        .await
+        .assert_ok();
+
+    telegram.assert_approved();
+}
+
+#[laravel::test(app = declining)]
+async fn decline_sends_its_reason(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().pre_checkout(Order::Pro, 250).await.assert_ok();
+
+    telegram.assert_declined("Sold out, sorry");
+    telegram.assert_sent_times("answerPreCheckoutQuery", 1);
+}
+
+#[laravel::test(app = failing)]
+async fn failing_check_declines_generically(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram()
+        .pre_checkout(Order::Pro, 250)
+        .allow_errors()
+        .await
+        .assert_ok();
+
+    telegram.assert_declined("Something went wrong. Please try again.");
+    telegram.assert_sent_times("answerPreCheckoutQuery", 1);
+}
+
+#[laravel::test(app = failing)]
+#[should_panic(expected = "The Telegram handler failed")]
+async fn failing_check_is_a_handler_failure(app: Application) {
+    app.swap(Telegram::fake());
+
+    app.telegram().pre_checkout(Order::Pro, 250).await;
+}
+
+#[laravel::test(app = slow_check)]
+async fn slow_check_is_declined_after_eight_seconds(app: Application) {
+    tokio::time::pause();
+    let telegram = app.swap(Telegram::fake());
+    let started = tokio::time::Instant::now();
+
+    let response = app.telegram().pre_checkout(Order::Pro, 250).allow_errors().await;
+
+    response.assert_ok();
+    assert_eq!(started.elapsed().as_secs(), 8);
+    telegram.assert_declined("Something went wrong. Please try again.");
+}
+
+#[laravel::test(app = app)]
+async fn answer_skips_pacing_but_is_counted(app: Application) {
+    let telegram = app.swap(Telegram::fake().paced(&app));
+    telegram.fail_with_retry_after("answerPreCheckoutQuery", 5, 1);
+
+    app.telegram()
+        .pre_checkout(Order::Pro, 250)
+        .allow_errors()
+        .await
+        .assert_ok();
+
+    assert!(telegram.waits().is_empty(), "{:?}", telegram.waits());
+    telegram.assert_sent_times("answerPreCheckoutQuery", 1);
+
+    app.telegram().pre_checkout(Order::Pro, 250).await.assert_ok();
+    for chat in 1..=28 {
+        send(&telegram, chat).await;
+    }
+    assert!(telegram.waits().is_empty(), "{:?}", telegram.waits());
+
+    send(&telegram, 29).await;
+    assert_eq!(telegram.waits().len(), 1, "{:?}", telegram.waits());
+}
+
+async fn send(telegram: &Telegram, chat: i64) {
+    let params = SendMessageParams::builder().chat_id(chat).text("hi").build();
+
+    telegram.send_message(&params).await.unwrap();
+}
+
+#[laravel::test(app = checked)]
+async fn in_flight_pre_checkout_is_left_to_the_running_copy(app: Application) -> laravel::Result<()> {
+    let telegram = app.swap(Telegram::fake());
+    cache::put("telegram:default:update:900", "running", Duration::from_secs(60)).await?;
+
+    app.telegram()
+        .update_id(900)
+        .pre_checkout(Order::Pro, 250)
+        .await
+        .assert_ok();
+
+    telegram.assert_not_sent("answerPreCheckoutQuery");
+
+    Ok(())
+}
+
+#[laravel::test(app = paying)]
+async fn paid_route_gets_the_payload_and_payment(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram()
+        .update_id(4242)
+        .successful_payment(Order::Pro, 250)
+        .await
+        .assert_ok();
+
+    assert_eq!(texts(&telegram), ["Pro 250 charge-4242"]);
+}
+
+#[laravel::test(app = paying)]
+async fn payment_skips_the_active_conversation(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+    app.telegram().text("/survey").await.assert_ok();
+
+    app.telegram()
+        .successful_payment(Order::Credits(3), 30)
+        .await
+        .assert_ok();
+
+    assert!(
+        texts(&telegram)[0].starts_with("Credits(3) 30 charge-"),
+        "{:?}",
+        texts(&telegram)
+    );
+    let survey = app
+        .telegram()
+        .conversation::<Survey>()
+        .await
+        .expect("the survey is active");
+    assert_eq!(survey.answers, 0);
+}
+
+#[laravel::test(app = paying)]
+async fn unrouted_payment_never_reaches_the_fallback(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram()
+        .successful_payment(Note { text: "hi".into() }, 30)
+        .await
+        .assert_ok();
+
+    telegram.assert_nothing_sent();
+}
+
+#[laravel::test(app = fallback_only)]
+async fn payment_without_payment_routes_reaches_nothing(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().successful_payment(Order::Pro, 250).await.assert_ok();
+    app.telegram().refunded_payment(Order::Pro, 250).await.assert_ok();
+    app.telegram().pre_checkout(Order::Pro, 250).await.assert_ok();
+
+    assert!(texts(&telegram).is_empty(), "{:?}", texts(&telegram));
+    telegram.assert_approved();
+}
+
+#[laravel::test(app = paying)]
+async fn refunded_route_runs_on_a_refund(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().refunded_payment(Order::Pro, 250).await.assert_ok();
+
+    assert_eq!(texts(&telegram), ["refunded Pro"]);
+}
+
+#[laravel::test(app = two_types_one_prefix)]
+#[should_panic(
+    expected = "The invoice payload prefix `order` is used by both bot.paid::<payments::Order>(..) and bot.paid::<payments::Gift>(..) on this bot"
+)]
+async fn one_prefix_for_two_payload_types_panics(_app: Application) {}
+
+#[laravel::test(app = one_prefix_per_kind)]
+async fn payment_kinds_have_their_own_prefixes(_app: Application) {}

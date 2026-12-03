@@ -38,7 +38,7 @@ pub use errors::{ApiError, TelegramError};
 pub use handler::{Handler, IntoHandlerResult, Middleware, Next};
 pub use keyboard::{Button, Keyboard};
 pub use menu::{Menu, MenuButton, MenuFlow, View, action, open};
-pub use payments::Payload;
+pub use payments::{Payload, decline};
 pub use provider::TelegramServiceProvider;
 pub use reply::{AnswerCallbackBuilder, IntoReplyMarkup, ReplyBuilder};
 pub use router::{Bot, MiddlewareScope, Route, RoutesFn};
@@ -49,7 +49,7 @@ pub use testing::SentCall;
 pub mod prelude {
     pub use crate::{
         Bot, Button, CallbackData, Context, Conversation, Ended, Flow, Keyboard, Menu, MenuButton, MenuFlow, Next,
-        Payload, Telegram, TelegramError, View, action, open, start,
+        Payload, Telegram, TelegramError, View, action, decline, open, start,
     };
     pub use laravel::prelude::Inject;
 }

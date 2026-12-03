@@ -33,8 +33,13 @@ pub fn routes(bot: &mut Bot) {
 | `bot.message(h)` | a new message that isn't a command, for this bot or any other |
 | `bot.callback("cards:", h)` | a callback query whose data starts with `cards:` |
 | `bot.callback_data::<Vote, _>(h)` | a callback query whose data has `Vote`'s prefix and decodes as a `Vote`. See [buttons](buttons.md). |
-| `bot.update(h)` | an update of any kind |
-| `bot.fallback(h)` | an update no other route matched |
+| `bot.pre_checkout::<Order, _>(h)` | a pre-checkout query whose invoice payload decodes as an `Order`. See [payments](payments.md). |
+| `bot.paid::<Order, _>(h)` | a message with a `successful_payment` whose payload decodes as an `Order` |
+| `bot.refunded::<Order, _>(h)` | a message with a `refunded_payment` whose payload decodes as an `Order` |
+| `bot.update(h)` | an update of any kind, except pre-checkout queries and payment messages |
+| `bot.fallback(h)` | an update no other route matched, except pre-checkout queries and payment messages |
+
+Pre-checkout queries and payment messages only ever reach the payment routes, before menus and conversations. See [where payment updates go](payments.md#where-payment-updates-go).
 
 Each method returns the `Route`, so you can chain `.when(...)` onto it. `.ends_conversation()` and `.description(..)` chain the same way:
 

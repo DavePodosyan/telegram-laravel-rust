@@ -3,10 +3,12 @@ use frankenstein::updates::UpdateContent;
 use std::any::type_name;
 use std::collections::HashMap;
 
-use crate::callback_data::{self, CallbackData, invalid_prefix, matches_prefix};
+use crate::callback_data::{self, CallbackData, PAYLOAD, invalid_prefix, matches_prefix};
 use crate::conversation::Registered;
 use crate::handler::{ErasedHandler, ErasedMiddleware, Handler, Middleware, erase_handler, erase_middleware};
 use crate::menu::Registered as RegisteredMenu;
+use crate::payments::routes::invoice_payload;
+use crate::payments::{Payload, decode_payload};
 use crate::{Context, Conversation, Menu};
 
 /// Collects the handlers of one bot.
@@ -17,6 +19,9 @@ pub struct Bot {
     conversations: HashMap<&'static str, Registered>,
     menus: Vec<RegisteredMenu>,
     prefixes: HashMap<&'static str, String>,
+    payments: Vec<Route>,
+    /// The payload type each payment route kind uses a prefix for.
+    payload_prefixes: HashMap<(Payment, &'static str), String>,
 }
 
 /// A function that declares a bot's handlers.
@@ -34,6 +39,33 @@ enum Kind {
         decodes: fn(&str) -> laravel::Result<()>,
     },
     Update,
+    Payment {
+        payment: Payment,
+        prefix: &'static str,
+        name: &'static str,
+        decodes: fn(&str) -> laravel::Result<()>,
+    },
+}
+
+/// The updates a payment route handles.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Payment {
+    /// A pre-checkout query, asking whether to take the payment.
+    PreCheckout,
+    /// A message with a `successful_payment`.
+    Paid,
+    /// A message with a `refunded_payment`.
+    Refunded,
+}
+
+impl Payment {
+    fn method(self) -> &'static str {
+        match self {
+            Self::PreCheckout => "pre_checkout",
+            Self::Paid => "paid",
+            Self::Refunded => "refunded",
+        }
+    }
 }
 
 /// One registered handler, with the middleware stack it was registered under.
@@ -73,6 +105,8 @@ impl Bot {
             conversations: HashMap::new(),
             menus: Vec::new(),
             prefixes: HashMap::new(),
+            payments: Vec::new(),
+            payload_prefixes: HashMap::new(),
         }
     }
 
@@ -157,6 +191,75 @@ impl Bot {
         }
 
         self.prefixes.insert(prefix, owner.to_owned());
+    }
+
+    /// Runs `handler` for a pre-checkout query whose invoice payload is a `T`, to approve or
+    /// decline the payment before Telegram charges it.
+    ///
+    /// Returning `Ok` approves; returning [`decline`](crate::decline) declines with its reason; any
+    /// other error, a panic, or taking longer than 8 seconds declines with a generic reason and
+    /// reports the error. A pre-checkout query that no route matches is approved. The handler reads
+    /// the value with [`ctx.payload::<T>()`](Context::payload).
+    ///
+    /// # Panics
+    ///
+    /// Panics when `T::PREFIX` is empty, contains `:`, or another type's pre-checkout route uses it.
+    pub fn pre_checkout<T: Payload, A>(&mut self, handler: impl Handler<A>) -> &mut Route {
+        self.add_payment::<T, A>(Payment::PreCheckout, handler)
+    }
+
+    /// Runs `handler` for a message with a `successful_payment` whose invoice payload is a `T`.
+    ///
+    /// The handler reads the value with [`ctx.payload::<T>()`](Context::payload) and the payment
+    /// with [`ctx.payment()`](Context::payment). Payment messages never reach conversations, menus,
+    /// other routes or the fallback.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `T::PREFIX` is empty, contains `:`, or another type's paid route uses it.
+    pub fn paid<T: Payload, A>(&mut self, handler: impl Handler<A>) -> &mut Route {
+        self.add_payment::<T, A>(Payment::Paid, handler)
+    }
+
+    /// Runs `handler` for a message with a `refunded_payment` whose invoice payload is a `T`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `T::PREFIX` is empty, contains `:`, or another type's refunded route uses it.
+    pub fn refunded<T: Payload, A>(&mut self, handler: impl Handler<A>) -> &mut Route {
+        self.add_payment::<T, A>(Payment::Refunded, handler)
+    }
+
+    fn add_payment<T: Payload, A>(&mut self, payment: Payment, handler: impl Handler<A>) -> &mut Route {
+        let owner = format!("bot.{}::<{}>(..)", payment.method(), type_name::<T>());
+
+        if let Some(problem) = PAYLOAD.invalid_prefix(T::PREFIX, type_name::<T>()) {
+            panic!("{problem}");
+        }
+
+        match self.payload_prefixes.get(&(payment, T::PREFIX)) {
+            Some(other) if *other != owner => panic!(
+                "The invoice payload prefix `{}` is used by both {other} and {owner} on this bot. Give each payload type its own PREFIX so their payments can be told apart.",
+                T::PREFIX,
+            ),
+            Some(_) => {}
+            None => {
+                self.payload_prefixes.insert((payment, T::PREFIX), owner);
+            }
+        }
+
+        let kind = Kind::Payment {
+            payment,
+            prefix: T::PREFIX,
+            name: type_name::<T>(),
+            decodes: |data| decode_payload::<T>(data).map(drop),
+        };
+        let route = self.route(kind, handler);
+        self.payments.push(route);
+
+        let last = self.payments.len() - 1;
+
+        &mut self.payments[last]
     }
 
     /// Runs `handler` for an update of any kind.
@@ -299,6 +402,24 @@ impl Bot {
             .chain(&self.fallback)
             .find_map(|route| route.matches(ctx, username))
     }
+
+    /// The first payment route, in registration order, that matches the update's invoice payload.
+    pub(crate) fn find_payment(&self, ctx: &Context) -> Option<Match> {
+        self.payments.iter().find_map(|route| route.matches(ctx, None))
+    }
+
+    /// Whether any route checks pre-checkout queries.
+    pub(crate) fn checks_pre_checkout(&self) -> bool {
+        self.payments.iter().any(|route| {
+            matches!(
+                route.kind,
+                Kind::Payment {
+                    payment: Payment::PreCheckout,
+                    ..
+                }
+            )
+        })
+    }
 }
 
 impl Route {
@@ -387,6 +508,31 @@ impl Route {
                 (None, Some(rest.to_owned()))
             }
             Kind::Update => (None, None),
+            Kind::Payment {
+                payment,
+                prefix,
+                name,
+                decodes,
+            } => {
+                let data = invoice_payload(ctx)
+                    .filter(|(kind, _)| kind == payment)
+                    .map(|(_, data)| data)
+                    .filter(|data| matches_prefix(prefix, data))?;
+
+                if let Err(error) = decodes(data) {
+                    tracing::debug!(
+                        bot = ctx.bot_name(),
+                        data,
+                        r#type = name,
+                        error = %error,
+                        "A Telegram invoice payload has the prefix of a payment route but doesn't decode; trying later payment routes"
+                    );
+
+                    return None;
+                }
+
+                (None, None)
+            }
         };
 
         let matched = ctx.with_match(command_args.clone(), callback_data.clone());

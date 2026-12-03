@@ -29,6 +29,8 @@ pub(crate) struct Call {
     pub files: Vec<(String, PathBuf)>,
     /// Calls the package makes for itself, which the fake doesn't record.
     pub internal: bool,
+    /// Calls worthless when late, sent without pacing waits or 429 retries, though still counted.
+    pub urgent: bool,
 }
 
 /// Carries a [`Call`] to Telegram, or to the fake, and returns the full response object.
@@ -285,6 +287,7 @@ impl Client {
             params: Value::Object(Default::default()),
             files: Vec::new(),
             internal: true,
+            urgent: false,
         };
 
         let response = self.transport.call(&self.bot, call).await.map_err(into_laravel)?;
@@ -303,17 +306,33 @@ impl Client {
         })
     }
 
+    /// Calls `method` at once, without pacing waits or 429 retries, for an answer that is
+    /// worthless late.
+    pub(crate) async fn request_urgently<Params, Output>(
+        &self,
+        method: &str,
+        params: &Params,
+    ) -> Result<Output, frankenstein::Error>
+    where
+        Params: Serialize + fmt::Debug,
+        Output: DeserializeOwned,
+    {
+        self.send(method, encode(params)?, Vec::new(), true).await
+    }
+
     async fn send<Output: DeserializeOwned>(
         &self,
         method: &str,
         params: Value,
         files: Vec<(String, PathBuf)>,
+        urgent: bool,
     ) -> Result<Output, frankenstein::Error> {
         let call = Call {
             method: method.to_owned(),
             params,
             files,
             internal: false,
+            urgent,
         };
         let response = self.transport.call(&self.bot, call).await?;
 
@@ -354,7 +373,7 @@ impl AsyncTelegramApi for Client {
             None => Value::Object(Default::default()),
         };
 
-        self.send(method, params, Vec::new()).await
+        self.send(method, params, Vec::new(), false).await
     }
 
     async fn request_with_form_data<Params, Output>(
@@ -369,7 +388,7 @@ impl AsyncTelegramApi for Client {
     {
         let files = files.into_iter().map(|(name, path)| (name.to_owned(), path)).collect();
 
-        self.send(method, encode(&params)?, files).await
+        self.send(method, encode(&params)?, files, false).await
     }
 }
 
@@ -389,6 +408,7 @@ mod tests {
             params: Value::Object(Default::default()),
             files: Vec::new(),
             internal: false,
+            urgent: false,
         };
 
         let error = transport.call("default", call).await.unwrap_err();

@@ -190,6 +190,17 @@ async fn admit(bot: &str, chat: &Chat, sends: bool) -> laravel::Result<Result<()
     Ok(Ok(()))
 }
 
+/// Counts a call that goes out without waiting: toward the bot's overall limit, and its chat's
+/// when it `sends`.
+async fn count(bot: &str, chat: Option<&Chat>, sends: bool) -> laravel::Result<()> {
+    rate_limit::hit(&overall_key(bot), OVERALL).await?;
+    if let Some(chat) = chat.filter(|_| sends) {
+        rate_limit::hit(&chat.key(bot), chat.limit()).await?;
+    }
+
+    Ok(())
+}
+
 /// `inner` paced for `bot`, unless the bot turned pacing off, and whether it is.
 pub(crate) fn layer(inner: Arc<dyn Transport>, bot: &BotConfig, waiter: Arc<dyn Waiter>) -> (Arc<dyn Transport>, bool) {
     if !bot.pacing {
@@ -200,6 +211,7 @@ pub(crate) fn layer(inner: Arc<dyn Transport>, bot: &BotConfig, waiter: Arc<dyn 
 }
 
 /// Paces calls to Telegram's flood limits before sending, and retries Telegram's own 429s after.
+/// Urgent calls go out at once and aren't retried, but count toward the limits.
 pub(crate) struct PacedTransport {
     inner: Arc<dyn Transport>,
     max_wait: Duration,
@@ -260,6 +272,19 @@ impl Transport for PacedTransport {
         let own = Budget::default();
         let chat = Chat::of(&call.params);
         let mut retries = 0;
+
+        if call.urgent {
+            if let Err(error) = count(bot, chat.as_ref(), sends(&call.method)).await {
+                tracing::warn!(
+                    bot,
+                    method = call.method,
+                    error = %error,
+                    "Couldn't count an urgent Telegram call because the cache failed; sending it anyway"
+                );
+            }
+
+            return self.inner.call(bot, call).await;
+        }
 
         loop {
             if let Some(chat) = &chat {

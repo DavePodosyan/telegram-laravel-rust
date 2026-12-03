@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use frankenstein::payments::SuccessfulPayment;
 use frankenstein::types::{ChatId, MaybeInaccessibleMessage, Message, User};
 use frankenstein::updates::{Update, UpdateContent};
 
@@ -10,7 +11,8 @@ use crate::callback_data::{self, CallbackData};
 use crate::client::Client;
 use crate::conversation::{ConversationKey, Intent, store};
 use crate::edit::EditBuilder;
-use crate::payments::{InvoiceBuilder, Payload};
+use crate::payments::routes::invoice_payload;
+use crate::payments::{InvoiceBuilder, Payload, decode_payload};
 use crate::reply::{AnswerCallbackBuilder, ReplyBuilder};
 use crate::webhook::Routers;
 use crate::{Conversation, Ended, Flow, Menu};
@@ -109,6 +111,27 @@ impl Context {
             .ok_or_else(|| self.missing("has no callback data", "ctx.data()"))?;
 
         callback_data::decode(data)
+    }
+
+    /// Reads the invoice payload of a pre-checkout query, `successful_payment` or
+    /// `refunded_payment` as a `T`, written by [`ctx.invoice`](Self::invoice).
+    ///
+    /// Fails with a hint when the update carries no invoice payload, or the payload isn't a `T`.
+    pub fn payload<T: Payload>(&self) -> laravel::Result<T> {
+        let (_, payload) =
+            invoice_payload(self).ok_or_else(|| self.missing("has no invoice payload", "ctx.payload()"))?;
+
+        decode_payload(payload)
+    }
+
+    /// The `successful_payment` of a payment message: its `telegram_payment_charge_id`,
+    /// `total_amount` and the rest.
+    ///
+    /// Fails with a hint when the update isn't a message with a successful payment.
+    pub fn payment(&self) -> laravel::Result<&SuccessfulPayment> {
+        self.message()
+            .and_then(|message| message.successful_payment.as_deref())
+            .ok_or_else(|| self.missing("has no successful payment", "ctx.payment()"))
     }
 
     /// The user behind the update: a message's sender, or the user who pressed, queried, paid, joined, voted or reacted.
