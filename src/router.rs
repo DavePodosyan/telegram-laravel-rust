@@ -31,7 +31,6 @@ pub struct Route {
 }
 
 /// What a route matched: the handler to run and what to attach to its [`Context`].
-#[cfg_attr(not(test), expect(dead_code, reason = "the webhook dispatches in a later task"))]
 pub(crate) struct Match {
     pub handler: ErasedHandler,
     pub middleware: Vec<ErasedMiddleware>,
@@ -48,7 +47,6 @@ pub struct MiddlewareScope<'a> {
 }
 
 impl Bot {
-    #[cfg_attr(not(test), expect(dead_code, reason = "the provider builds bots in a later task"))]
     pub(crate) fn new() -> Self {
         Self {
             routes: Vec::new(),
@@ -138,7 +136,6 @@ impl Bot {
     /// The first route that matches, in registration order, then the fallback.
     ///
     /// Without a `username`, commands addressed with `@` never match.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the webhook dispatches in a later task"))]
     pub(crate) fn find(&self, ctx: &Context, username: Option<&str>) -> Option<Match> {
         self.routes
             .iter()
@@ -258,7 +255,6 @@ impl<'a> Command<'a> {
 }
 
 /// Whether the message's text starts with a command addressed with `@`, which needs the bot's username to match.
-#[cfg_attr(not(test), expect(dead_code, reason = "the webhook dispatches in a later task"))]
 pub(crate) fn addressed_username(ctx: &Context) -> bool {
     Command::parse(ctx).is_some_and(|command| command.is_addressed())
 }

@@ -1,0 +1,132 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use frankenstein::updates::Update;
+use laravel::prelude::{Inject, IntoResponse, Params, Request, Response, StatusCode};
+use serde_json::Value;
+
+use crate::config::TelegramConfig;
+use crate::handler::run_chain;
+use crate::router::{Bot, addressed_username};
+use crate::{Context, Telegram};
+
+const SECRET_HEADER: &str = "x-telegram-bot-api-secret-token";
+const ERROR_HEADER: &str = "x-telegram-laravel-error";
+const ALLOW_ERRORS_HEADER: &str = "x-telegram-laravel-allow-errors";
+
+/// Every bot's routes, built once when the provider registers.
+pub(crate) struct Routers(pub HashMap<String, Arc<Bot>>);
+
+/// Receives Telegram's updates for one bot.
+///
+/// A failing handler still answers `200`, because Telegram resends every update it doesn't get a
+/// `2xx` for. Under the fake it answers `500` instead, so tests see the error.
+pub async fn webhook(
+    Params(bot): Params<String>,
+    telegram: Inject<Telegram>,
+    routers: Inject<Routers>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let routes = routers.0.get(&bot).ok_or_else(|| laravel::abort(404))?;
+
+    verify_secret(&bot, &request)?;
+
+    let (update_id, update) = parse_update(&request)?;
+
+    let Some(update) = update else {
+        tracing::debug!(
+            bot,
+            update_id,
+            "Ignoring a Telegram update this version of frankenstein doesn't know"
+        );
+
+        return ok();
+    };
+
+    let client = telegram.bot(&bot);
+    let ctx = Context::new(bot.clone(), client.clone(), update);
+
+    let username = if addressed_username(&ctx) {
+        match client.username().await {
+            Ok(username) => Some(username),
+            Err(error) => {
+                tracing::warn!(
+                    bot,
+                    error = %error,
+                    "Couldn't get the Telegram bot's username; ignoring a command addressed to a bot"
+                );
+
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    let Some(matched) = routes.find(&ctx, username.as_deref()) else {
+        tracing::debug!(bot, update_id, "No Telegram route matched the update");
+
+        return ok();
+    };
+
+    let ctx = ctx.with_match(matched.command_args, matched.callback_data);
+
+    match run_chain(&matched.middleware, matched.handler, ctx).await {
+        Ok(()) => ok(),
+        Err(error) if telegram.is_fake() && request.header(ALLOW_ERRORS_HEADER) != Some("1") => {
+            Ok(IntoResponse::into_response((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                [(ERROR_HEADER, "1")],
+                error.to_string(),
+            )))
+        }
+        Err(error) => {
+            tracing::error!(bot, update_id, error = %error, "Telegram handler failed");
+            laravel::report(error);
+
+            ok()
+        }
+    }
+}
+
+fn ok() -> laravel::Result<Response> {
+    Ok(IntoResponse::into_response(StatusCode::OK))
+}
+
+fn verify_secret(bot: &str, request: &Request) -> laravel::Result<()> {
+    let config = laravel::config();
+    let expected = config
+        .section::<TelegramConfig>()
+        .bot(bot)
+        .and_then(|bot| bot.webhook_secret());
+
+    match (expected, request.header(SECRET_HEADER)) {
+        (Some(expected), Some(given)) if same(expected, given) => Ok(()),
+        _ => Err(laravel::abort(403)),
+    }
+}
+
+/// Compares without stopping at the first difference, so timing doesn't reveal the secret.
+fn same(expected: &str, given: &str) -> bool {
+    let (expected, given) = (expected.as_bytes(), given.as_bytes());
+    let differences = expected
+        .iter()
+        .zip(given)
+        .fold(expected.len() ^ given.len(), |acc, (a, b)| acc | usize::from(a ^ b));
+
+    differences == 0
+}
+
+/// The `update_id`, and the update itself unless frankenstein doesn't know its kind.
+fn parse_update(request: &Request) -> laravel::Result<(i64, Option<Update>)> {
+    let body = request.content().map(|bytes| bytes.as_ref()).unwrap_or_default();
+    let value: Value = serde_json::from_slice(body).map_err(|_| laravel::abort(400))?;
+
+    let update_id = value
+        .as_object()
+        .and_then(|object| object.get("update_id"))
+        .and_then(Value::as_i64)
+        .ok_or_else(|| laravel::abort(400))?;
+
+    Ok((update_id, serde_json::from_value(value).ok()))
+}

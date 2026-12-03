@@ -107,3 +107,16 @@ async fn a_missing_token_is_not_a_boot_error() {
         .await
         .expect("a missing token should not stop boot");
 }
+
+#[laravel::test]
+async fn username_may_be_written_with_a_leading_at_sign() {
+    let app = booted(
+        TelegramServiceProvider::routes(noop),
+        &[("TELEGRAM_USERNAME", "@my_bot")],
+    )
+    .await;
+
+    let bot = app.config().section::<TelegramConfig>().bot("default").unwrap();
+
+    assert_eq!(bot.username(), Some("my_bot"));
+}

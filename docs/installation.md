@@ -30,7 +30,7 @@ TELEGRAM_WEBHOOK_SECRET=a-long-random-string
 TELEGRAM_USERNAME=my_bot
 ```
 
-`TELEGRAM_USERNAME` is optional. A missing token does not stop the application from booting, so tests and local tooling run without one.
+`TELEGRAM_USERNAME` is optional, and may be written with or without a leading `@`. A missing token does not stop the application from booting, so tests and local tooling run without one.
 
 Declare the bot's handlers in `src/routes/telegram.rs`:
 
@@ -43,3 +43,24 @@ pub fn routes(bot: &mut Bot) {
 ```
 
 To run more than one bot, see [multiple bots](multiple-bots.md).
+
+## Webhook
+
+Point Telegram at `POST /api/telegram/{bot}/webhook`, where `{bot}` is the bot's name (`default` for the first bot), and pass the same secret as `secret_token` to `setWebhook`:
+
+```text
+https://example.com/api/telegram/default/webhook
+```
+
+The route lives in the `api` group, so it has no session or CSRF check. Telegram sends the secret in the `X-Telegram-Bot-Api-Secret-Token` header, and the webhook compares it with `TELEGRAM_WEBHOOK_SECRET` (`TELEGRAM_ADMIN_WEBHOOK_SECRET` for `admin`). A bot without a secret rejects every request, so set one before going live.
+
+| Status | When |
+| --- | --- |
+| `404` | No bot has that name. |
+| `403` | The secret header is missing or wrong, or the bot has no secret. |
+| `400` | The body isn't a JSON object with an integer `update_id`. |
+| `200` | Everything else: handled, unmatched, an update kind this version doesn't know, and handler errors. |
+
+The checks run in that order. Telegram re-sends an update until it gets a `2xx`, so a failing handler still answers `200`. The error is logged at error level with the bot name and `update_id`, and passed to `laravel::report`, so nothing is dropped silently.
+
+In tests, with `Telegram::fake()`, a failing handler answers `500` with the error text as the body, so the test fails with the reason. Send the header `X-Telegram-Laravel-Allow-Errors: 1` to get the production `200` instead.

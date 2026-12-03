@@ -79,7 +79,6 @@ impl Telegram {
         })
     }
 
-    #[expect(dead_code, reason = "the router checks for the fake in a later task")]
     pub(crate) fn is_fake(&self) -> bool {
         self.fake.is_some()
     }

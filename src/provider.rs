@@ -1,11 +1,16 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use laravel::config::{Config, Env};
 use laravel::container::Container;
 use laravel::container::Registrar;
 use laravel::foundation::ServiceProvider;
 
 use crate::config::{BotConfig, TelegramConfig, env_prefix};
+use crate::router::Bot;
 use crate::router::RoutesFn;
 use crate::telegram::Telegram;
+use crate::webhook::{Routers, webhook};
 
 const TESTING_WEBHOOK_SECRET: &str = "telegram-laravel-testing-secret";
 
@@ -50,7 +55,7 @@ impl ServiceProvider for TelegramServiceProvider {
                     token: read("TOKEN"),
                     webhook_secret: read("WEBHOOK_SECRET")
                         .or_else(|| testing.then(|| TESTING_WEBHOOK_SECRET.to_owned())),
-                    username: read("USERNAME"),
+                    username: read("USERNAME").map(|username| username.trim_start_matches('@').to_owned()),
                 }
             })
             .collect();
@@ -60,6 +65,22 @@ impl ServiceProvider for TelegramServiceProvider {
 
     fn register(&self, app: &mut Registrar) {
         app.singleton(async |app| Ok(Telegram::from_config(app.config().section::<TelegramConfig>())));
+
+        let routers = self
+            .bots
+            .iter()
+            .map(|(name, routes)| {
+                let mut bot = Bot::new();
+                routes(&mut bot);
+
+                (name.clone(), Arc::new(bot))
+            })
+            .collect::<HashMap<_, _>>();
+
+        app.instance(Routers(routers));
+        app.routing().api(|route| {
+            route.post("/telegram/{bot}/webhook", webhook);
+        });
     }
 
     async fn boot(&self, _app: &Container) -> laravel::Result<()> {

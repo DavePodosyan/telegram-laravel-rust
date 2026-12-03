@@ -14,6 +14,7 @@ mod reply;
 mod router;
 mod telegram;
 pub mod testing;
+mod webhook;
 
 pub use client::Client;
 pub use config::{BotConfig, TelegramConfig};

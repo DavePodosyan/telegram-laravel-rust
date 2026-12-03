@@ -71,7 +71,6 @@ impl Next {
 }
 
 /// Runs `handler` behind `middleware`, outermost first.
-#[cfg_attr(not(test), expect(dead_code, reason = "the router dispatches in a later task"))]
 pub(crate) fn run_chain(middleware: &[ErasedMiddleware], handler: ErasedHandler, ctx: Context) -> BoxFuture {
     let next = Next {
         middleware: middleware.into(),
