@@ -1,13 +1,20 @@
 mod common;
+#[path = "common/outage.rs"]
+mod outage;
 
 use std::sync::Mutex;
+use std::time::Duration;
 
 use common::configure;
+use laravel::cache;
+use outage::Outage;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use telegram_laravel::testing::__conversation::ConversationKey;
 use telegram_laravel::testing::prelude::*;
 use telegram_laravel::{
-    Bot, CallbackData, Context, Menu, MenuButton, MenuFlow, Next, TelegramServiceProvider, View, action, open,
+    Bot, CallbackData, Context, Conversation, Ended, Flow, Menu, MenuButton, MenuFlow, Next, TelegramServiceProvider,
+    View, action, open, start,
 };
 
 #[derive(Default)]
@@ -62,6 +69,9 @@ enum SettingsAction {
     Done,
     Remove,
     Fail,
+    Rename,
+    RenameThenFail,
+    Cancel,
 }
 
 impl CallbackData for SettingsAction {
@@ -77,7 +87,12 @@ impl Menu for Settings {
         match self.screen {
             Screen::Main => View::new(format!("Language: {}", self.lang.name()))
                 .row([action("Language", SettingsAction::Languages)])
-                .row([action("Done", SettingsAction::Done)]),
+                .row([action("Done", SettingsAction::Done)])
+                .row([
+                    action("Rename", SettingsAction::Rename),
+                    action("Cancel", SettingsAction::Cancel),
+                    action("Rename and fail", SettingsAction::RenameThenFail),
+                ]),
             Screen::Languages => View::new("Pick a language")
                 .row([
                     action("English", SettingsAction::Pick(Lang::En)),
@@ -90,7 +105,7 @@ impl Menu for Settings {
         }
     }
 
-    async fn tap(&mut self, _: Context, action: SettingsAction) -> laravel::Result<MenuFlow> {
+    async fn tap(&mut self, ctx: Context, action: SettingsAction) -> laravel::Result<MenuFlow> {
         Calls::push("tap").await?;
 
         match action {
@@ -104,9 +119,93 @@ impl Menu for Settings {
 
                 return Err(laravel::abort_with(500, "tap failed"));
             }
+            SettingsAction::Rename => ctx.start(Rename::default()).await?,
+            SettingsAction::RenameThenFail => {
+                ctx.start(Rename::default()).await?;
+
+                return Err(laravel::abort_with(500, "tap failed"));
+            }
+            SettingsAction::Cancel => ctx.end_conversation().await?,
         }
 
         Ok(MenuFlow::Stay)
+    }
+}
+
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+struct Tally {
+    count: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Add;
+
+impl CallbackData for Add {
+    const PREFIX: &'static str = "add";
+}
+
+impl Menu for Tally {
+    const NAME: &'static str = "tally";
+
+    type Action = Add;
+
+    fn render(&self) -> View<Add> {
+        View::new(format!("Count: {}", self.count)).row([action("Add", Add)])
+    }
+
+    async fn tap(&mut self, _: Context, _: Add) -> laravel::Result<MenuFlow> {
+        let count = self.count;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        self.count = count + 1;
+
+        Ok(MenuFlow::Stay)
+    }
+}
+
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+struct Signup {
+    answers: Vec<String>,
+}
+
+impl Conversation for Signup {
+    const NAME: &'static str = "signup";
+    const CAPTURES_EVERYTHING: bool = true;
+
+    async fn start(&mut self, ctx: Context) -> laravel::Result<Flow> {
+        ctx.reply("What's your name?").await?;
+
+        Ok(Flow::Wait)
+    }
+
+    async fn handle(&mut self, ctx: Context) -> laravel::Result<Flow> {
+        Calls::push("signup handled").await?;
+        self.answers.push(ctx.text().unwrap_or_default().to_owned());
+
+        Ok(Flow::Wait)
+    }
+
+    async fn ended(&mut self, _: Context, reason: Ended) -> laravel::Result<()> {
+        Calls::push(format!("signup ended: {reason:?}")).await
+    }
+}
+
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+struct Rename {
+    name: String,
+}
+
+impl Conversation for Rename {
+    const NAME: &'static str = "rename";
+
+    async fn start(&mut self, ctx: Context) -> laravel::Result<Flow> {
+        Calls::push("rename started").await?;
+        ctx.reply("What should it be called?").await?;
+
+        Ok(Flow::Wait)
+    }
+
+    async fn handle(&mut self, _: Context) -> laravel::Result<Flow> {
+        Ok(Flow::End)
     }
 }
 
@@ -151,6 +250,15 @@ fn routes(bot: &mut Bot) {
     bot.callback("", catch_all);
     bot.middleware(logged);
     bot.menu::<Settings>();
+    bot.command("tally", open::<Tally>);
+    bot.menu::<Tally>();
+}
+
+fn conversing_routes(bot: &mut Bot) {
+    routes(bot);
+    bot.command("signup", start::<Signup>);
+    bot.conversation::<Signup>();
+    bot.conversation::<Rename>();
 }
 
 fn app() -> Application {
@@ -159,6 +267,46 @@ fn app() -> Application {
             app.instance(Calls::default());
         })
         .create()
+}
+
+fn conversing() -> Application {
+    configure(TelegramServiceProvider::routes(conversing_routes))
+        .with_services(|app| {
+            app.instance(Calls::default());
+        })
+        .create()
+}
+
+fn outage(locks_work: bool) -> Application {
+    configure(TelegramServiceProvider::routes(routes))
+        .with_config(|config, _| {
+            config
+                .cache
+                .add_store("outage", laravel::config::cache::StoreConfig::custom("outage"));
+            config.cache.default = "outage".into();
+        })
+        .with_services(move |app| {
+            app.instance(Calls::default());
+            app.cache().extend("outage", move |_, _| async move {
+                Ok(Outage {
+                    locks_work,
+                    memory: cache::MemoryStore::default(),
+                })
+            });
+        })
+        .create()
+}
+
+fn locks_down() -> Application {
+    outage(false)
+}
+
+fn reads_down() -> Application {
+    outage(true)
+}
+
+fn conversation_calls(calls: Vec<String>) -> Vec<String> {
+    calls.into_iter().filter(|call| call != "middleware").collect()
 }
 
 #[derive(Serialize, Deserialize)]
@@ -568,4 +716,174 @@ async fn open_a_menu_sharing_a_registered_name_explains(app: Application) {
     app.swap(Telegram::fake());
 
     app.telegram().text("/copycat").await;
+}
+
+#[laravel::test(app = app)]
+async fn a_failing_button_removal_still_forgets_the_menu(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+    telegram.fail("editMessageReplyMarkup", 500, "Internal Server Error");
+
+    app.telegram().text("/settings").await.assert_ok();
+    app.telegram()
+        .callback("settings:Gone")
+        .allow_errors()
+        .await
+        .assert_ok();
+
+    assert!(app.telegram().menu::<Settings>().await.is_none());
+}
+
+#[laravel::test(app = app)]
+async fn double_taps_run_one_after_the_other(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/tally").await.assert_ok();
+    let (first, second) = tokio::join!(app.telegram().tap(Add), app.telegram().tap(Add));
+    first.assert_ok();
+    second.assert_ok();
+
+    let edits: Vec<_> = telegram
+        .sent("editMessageText")
+        .iter()
+        .map(|call| call.params["text"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(edits, ["Count: 1", "Count: 2"]);
+    assert_eq!(app.telegram().menu::<Tally>().await, Some(Tally { count: 2 }));
+}
+
+#[laravel::test(app = app)]
+async fn a_held_menu_lock_answers_503(app: Application) {
+    tokio::time::pause();
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/settings").await.assert_ok();
+    let lock = cache::lock("telegram:menu:default:1001:1:lock", Duration::from_secs(30)).unwrap();
+    assert!(lock.acquire().await.unwrap());
+
+    let response = app.telegram().tap(SettingsAction::Languages).allow_errors().await;
+
+    response.assert_status(503);
+    response.assert_header("x-telegram-laravel-error", "1");
+    telegram.assert_not_sent("editMessageText");
+    telegram.assert_not_sent("answerCallbackQuery");
+    assert!(Calls::all().await.is_empty());
+}
+
+#[laravel::test(app = conversing)]
+async fn a_held_conversation_lock_answers_503_for_menus(app: Application) {
+    tokio::time::pause();
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/settings").await.assert_ok();
+    let key = ConversationKey::new("default", 1001, 0, 1001);
+    let lock = cache::lock(&key.lock_name(), Duration::from_secs(30)).unwrap();
+    assert!(lock.acquire().await.unwrap());
+
+    let response = app.telegram().tap(SettingsAction::Languages).allow_errors().await;
+
+    response.assert_status(503);
+    telegram.assert_not_sent("editMessageText");
+    telegram.assert_not_sent("answerCallbackQuery");
+}
+
+#[laravel::test(app = locks_down)]
+async fn a_cache_outage_while_locking_a_menu_answers_503(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/settings").await.assert_ok();
+    let response = app.telegram().tap(SettingsAction::Languages).allow_errors().await;
+
+    response.assert_status(503);
+    response.assert_header("x-telegram-laravel-error", "1");
+    telegram.assert_not_sent("answerCallbackQuery");
+}
+
+#[laravel::test(app = reads_down)]
+async fn a_cache_outage_while_loading_a_menu_answers_503(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/settings").await.assert_ok();
+    let response = app.telegram().tap(SettingsAction::Languages).allow_errors().await;
+
+    response.assert_status(503);
+    response.assert_header("x-telegram-laravel-error", "1");
+    telegram.assert_not_sent("answerCallbackQuery");
+    telegram.assert_not_sent("editMessageText");
+}
+
+#[laravel::test(app = conversing)]
+async fn menu_taps_leave_conversations_alone(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/settings").await.assert_ok();
+    app.telegram().text("/signup").await.assert_ok();
+    app.telegram().tap(SettingsAction::Languages).await.assert_ok();
+
+    telegram.assert_sent("editMessageText", |p| {
+        p["message_id"] == 1 && p["text"] == "Pick a language"
+    });
+    assert_eq!(app.telegram().conversation::<Signup>().await, Some(Signup::default()));
+    assert_eq!(conversation_calls(Calls::all().await), ["tap"]);
+}
+
+#[laravel::test(app = conversing)]
+async fn a_tap_can_start_a_conversation(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/settings").await.assert_ok();
+    app.telegram().text("/signup").await.assert_ok();
+    app.telegram().tap(SettingsAction::Rename).await.assert_ok();
+
+    telegram.assert_sent("sendMessage", |p| p["text"] == "What should it be called?");
+    telegram.assert_sent("editMessageText", |p| p["message_id"] == 1);
+    assert_eq!(app.telegram().conversation::<Rename>().await, Some(Rename::default()));
+    assert_eq!(
+        conversation_calls(Calls::all().await),
+        ["tap", "rename started", "signup ended: Replaced"]
+    );
+}
+
+#[laravel::test(app = conversing)]
+async fn a_tap_can_end_the_conversation(app: Application) {
+    app.swap(Telegram::fake());
+
+    app.telegram().text("/settings").await.assert_ok();
+    app.telegram().text("/signup").await.assert_ok();
+    app.telegram().tap(SettingsAction::Cancel).await.assert_ok();
+
+    assert!(app.telegram().conversation::<Signup>().await.is_none());
+    assert_eq!(
+        conversation_calls(Calls::all().await),
+        ["tap", "signup ended: Cancelled"]
+    );
+}
+
+#[laravel::test(app = conversing)]
+async fn a_failing_tap_discards_its_conversation_intents(app: Application) {
+    app.swap(Telegram::fake());
+
+    app.telegram().text("/settings").await.assert_ok();
+    app.telegram().text("/signup").await.assert_ok();
+    app.telegram()
+        .tap(SettingsAction::RenameThenFail)
+        .allow_errors()
+        .await
+        .assert_ok();
+
+    assert_eq!(app.telegram().conversation::<Signup>().await, Some(Signup::default()));
+    assert_eq!(conversation_calls(Calls::all().await), ["tap", "rename started"]);
+}
+
+#[laravel::test(app = app)]
+async fn menus_work_on_bots_without_conversations(app: Application) {
+    tokio::time::pause();
+    let telegram = app.swap(Telegram::fake());
+    let key = ConversationKey::new("default", 1001, 0, 1001);
+    let lock = cache::lock(&key.lock_name(), Duration::from_secs(30)).unwrap();
+    assert!(lock.acquire().await.unwrap());
+
+    app.telegram().text("/settings").await.assert_ok();
+    app.telegram().tap(SettingsAction::Languages).await.assert_ok();
+
+    telegram.assert_sent("editMessageText", |p| p["text"] == "Pick a language");
 }

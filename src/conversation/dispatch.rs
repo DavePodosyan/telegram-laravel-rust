@@ -8,10 +8,10 @@ use serde_json::Value;
 
 use super::store::{self, ConversationKey, Saved};
 use super::{Ended, Flow, Intent, Registered};
-use crate::Context;
 use crate::handler::ErasedHandler;
 use crate::router::{Bot, Match};
 use crate::webhook::run_guarded;
+use crate::{Context, menu};
 
 /// How long one update may hold the person's lock: the route timeout.
 const LOCK_TTL: Duration = Duration::from_secs(30);
@@ -36,20 +36,52 @@ pub(crate) async fn handle_update(bot: &Bot, ctx: Context, username: Option<&str
         return route(bot, ctx, username).await;
     };
 
-    let conversing = AtomicBool::new(false);
+    locked(&key.lock_name(), || converse(bot, ctx, username, &key)).await
+}
 
-    cache::lock(&key.lock_name(), LOCK_TTL)
+/// Runs `handle` for an update that never reaches the person's conversation, such as a menu tap,
+/// then applies the start or end it recorded.
+///
+/// It runs under the person's lock, so it can't race their conversation. A bot without
+/// conversations skips the lock.
+pub(crate) async fn beside<Fut>(bot: &Bot, ctx: &Context, handle: impl FnOnce() -> Fut) -> laravel::Result<()>
+where
+    Fut: Future<Output = laravel::Result<()>>,
+{
+    let Some(key) = ConversationKey::for_update(ctx).filter(|_| bot.has_conversations()) else {
+        return handle().await;
+    };
+
+    locked(&key.lock_name(), || async {
+        let active = load(bot, &key).await.map_err(CacheUnavailable::from)?;
+
+        handle().await?;
+
+        apply(ctx, &key, active, None).await
+    })
+    .await
+}
+
+/// Runs `callback` holding the lock `name`, waiting up to [`LOCK_WAIT`] for it.
+///
+/// A failure taking the lock is the cache store's, unless the wait ran out.
+pub(crate) async fn locked<T, Fut>(name: &str, callback: impl FnOnce() -> Fut) -> laravel::Result<T>
+where
+    Fut: Future<Output = laravel::Result<T>>,
+{
+    let running = AtomicBool::new(false);
+
+    cache::lock(name, LOCK_TTL)
         .map_err(CacheUnavailable::from)?
         .block(LOCK_WAIT)
         .get(|| {
-            conversing.store(true, Ordering::Relaxed);
+            running.store(true, Ordering::Relaxed);
 
-            converse(bot, ctx, username, &key)
+            callback()
         })
         .await
         .map_err(|error| {
-            // Before `converse` runs, any failure other than the wait running out is the store's.
-            if conversing.load(Ordering::Relaxed) || error.is::<LockTimeout>() {
+            if running.load(Ordering::Relaxed) || error.is::<LockTimeout>() {
                 error
             } else {
                 CacheUnavailable::from(error).into()
@@ -57,11 +89,11 @@ pub(crate) async fn handle_update(bot: &Bot, ctx: Context, username: Option<&str
         })
 }
 
-/// Whether `error` is an update giving up on waiting for the person's lock.
+/// Whether `error` is an update giving up on waiting for the person's lock or a menu's.
 pub(crate) fn is_busy(error: &laravel::Error) -> bool {
-    error
-        .downcast_ref::<LockTimeout>()
-        .is_some_and(|timeout| timeout.name().starts_with(store::PREFIX))
+    error.downcast_ref::<LockTimeout>().is_some_and(|timeout| {
+        timeout.name().starts_with(store::PREFIX) || timeout.name().starts_with(menu::store::PREFIX)
+    })
 }
 
 /// Whether `error` is the cache store failing before the update reached a handler, which Telegram should resend.
@@ -69,9 +101,9 @@ pub(crate) fn is_cache_unavailable(error: &laravel::Error) -> bool {
     error.is::<CacheUnavailable>()
 }
 
-/// The cache store failing while an update takes the person's lock or loads their conversation.
+/// The cache store failing while an update takes a lock or loads the conversation or menu it's for.
 #[derive(Debug)]
-struct CacheUnavailable(Box<dyn std::error::Error + Send + Sync>);
+pub(crate) struct CacheUnavailable(Box<dyn std::error::Error + Send + Sync>);
 
 impl From<laravel::Error> for CacheUnavailable {
     fn from(error: laravel::Error) -> Self {
@@ -83,7 +115,7 @@ impl fmt::Display for CacheUnavailable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "The cache store failed before the Telegram update reached the person's conversation: {}. Check the store that CACHE_STORE names; Telegram sends the update again.",
+            "The cache store failed before the Telegram update reached its handler: {}. Check the store that CACHE_STORE names; Telegram sends the update again.",
             self.0
         )
     }

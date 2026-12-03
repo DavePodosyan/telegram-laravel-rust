@@ -4,7 +4,7 @@ use laravel::cache;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// The start of every menu's cache key.
+/// The start of every menu's cache key and lock name.
 pub(crate) const PREFIX: &str = "telegram:menu:";
 
 /// The message a menu lives in: one message of one chat of one bot.
@@ -38,6 +38,10 @@ impl MenuKey {
 
     pub(crate) fn cache_key(&self) -> String {
         format!("{PREFIX}{}:{}:{}", self.bot, self.chat_id, self.message_id)
+    }
+
+    pub(crate) fn lock_name(&self) -> String {
+        format!("{}:lock", self.cache_key())
     }
 }
 

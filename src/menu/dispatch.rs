@@ -11,6 +11,7 @@ use super::store::{self, MenuKey, Saved};
 use super::{Format, Registered, Screen};
 use crate::Context;
 use crate::client::describe;
+use crate::conversation::{CacheUnavailable, beside, locked};
 use crate::edit::not_modified;
 use crate::handler::ErasedHandler;
 use crate::router::Bot;
@@ -27,6 +28,10 @@ const EXPIRED: &str = "This menu has expired.";
 /// Menus are matched before routes, so a catch-all route registered earlier can't swallow their
 /// taps. Data with the menu's prefix that doesn't decode as its action, such as an old button left
 /// after a deploy changed the action, expires the menu.
+///
+/// Taps on one message run one at a time. On a bot with conversations they also wait for the
+/// person's lock, and a conversation the tap starts or ends applies once it succeeds; the active
+/// conversation itself never sees the tap.
 pub(crate) async fn handle_tap(bot: &Bot, ctx: Context) -> Option<laravel::Result<()>> {
     let UpdateContent::CallbackQuery(query) = &ctx.update().content else {
         return None;
@@ -39,8 +44,14 @@ pub(crate) async fn handle_tap(bot: &Bot, ctx: Context) -> Option<laravel::Resul
     };
 
     let key = MenuKey::new(ctx.bot_name(), chat_id, message_id);
+    let data = data.to_owned();
+    let lock = key.lock_name();
 
-    if let Err(error) = menu.runtime.decodes(data) {
+    Some(beside(bot, &ctx.clone(), || locked(&lock, || dispatch(menu, ctx, &key, data))).await)
+}
+
+async fn dispatch(menu: &Registered, ctx: Context, key: &MenuKey, data: String) -> laravel::Result<()> {
+    if let Err(error) = menu.runtime.decodes(&data) {
         tracing::warn!(
             bot = ctx.bot_name(),
             data,
@@ -49,16 +60,14 @@ pub(crate) async fn handle_tap(bot: &Bot, ctx: Context) -> Option<laravel::Resul
             "Treating a Telegram menu as expired because a button's data has its prefix but doesn't decode as its action"
         );
 
-        return Some(forget(&ctx, &key).await);
+        return forget(&ctx, key).await;
     }
 
-    let data = data.to_owned();
-
-    Some(tap(menu, ctx, &key, data).await)
+    tap(menu, ctx, key, data).await
 }
 
 async fn tap(menu: &Registered, ctx: Context, key: &MenuKey, data: String) -> laravel::Result<()> {
-    let Some(saved) = load(menu, key).await? else {
+    let Some(saved) = load(menu, key).await.map_err(CacheUnavailable::from)? else {
         return expire(&ctx, key).await;
     };
 
