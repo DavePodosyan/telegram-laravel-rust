@@ -544,3 +544,17 @@ fn same_name_app() -> Application {
 #[laravel::test(app = same_name_app)]
 #[should_panic(expected = "Two menus are named `settings`. Give each menu its own `NAME`.")]
 async fn duplicate_menu_names_panic(_app: Application) {}
+
+#[laravel::test(app = app)]
+async fn undecodable_menu_data_expires(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/settings").await.assert_ok();
+    app.telegram().callback("settings:Gone").await.assert_ok();
+
+    telegram.assert_sent("answerCallbackQuery", |p| p["text"] == "This menu has expired.");
+    telegram.assert_sent_times("answerCallbackQuery", 1);
+    telegram.assert_sent("editMessageReplyMarkup", |p| p["message_id"] == 1 && empty_keyboard(p));
+    assert!(Calls::all().await.is_empty());
+    assert!(app.telegram().menu::<Settings>().await.is_none());
+}

@@ -24,7 +24,9 @@ const EXPIRED: &str = "This menu has expired.";
 
 /// Hands a tap on a registered menu's button to that menu: `None` when the update isn't one.
 ///
-/// Menus are matched before routes, so a catch-all route registered earlier can't swallow their taps.
+/// Menus are matched before routes, so a catch-all route registered earlier can't swallow their
+/// taps. Data with the menu's prefix that doesn't decode as its action, such as an old button left
+/// after a deploy changed the action, expires the menu.
 pub(crate) async fn handle_tap(bot: &Bot, ctx: Context) -> Option<laravel::Result<()>> {
     let UpdateContent::CallbackQuery(query) = &ctx.update().content else {
         return None;
@@ -36,19 +38,20 @@ pub(crate) async fn handle_tap(bot: &Bot, ctx: Context) -> Option<laravel::Resul
         MaybeInaccessibleMessage::InaccessibleMessage(message) => (message.chat.id, message.message_id),
     };
 
+    let key = MenuKey::new(ctx.bot_name(), chat_id, message_id);
+
     if let Err(error) = menu.runtime.decodes(data) {
-        tracing::debug!(
+        tracing::warn!(
             bot = ctx.bot_name(),
             data,
             menu = menu.name,
             error = %error,
-            "Telegram callback data has a menu's prefix but doesn't decode as its action; trying the routes"
+            "Treating a Telegram menu as expired because a button's data has its prefix but doesn't decode as its action"
         );
 
-        return None;
+        return Some(forget(&ctx, &key).await);
     }
 
-    let key = MenuKey::new(ctx.bot_name(), chat_id, message_id);
     let data = data.to_owned();
 
     Some(tap(menu, ctx, &key, data).await)
@@ -130,6 +133,15 @@ async fn load(menu: &Registered, key: &MenuKey) -> laravel::Result<Option<Saved>
     store::delete(key).await?;
 
     Ok(None)
+}
+
+/// Expires the menu and deletes its state.
+async fn forget(ctx: &Context, key: &MenuKey) -> laravel::Result<()> {
+    let expired = expire(ctx, key).await;
+
+    store::delete(key).await?;
+
+    expired
 }
 
 /// Tells the person the menu has expired and removes its buttons.
