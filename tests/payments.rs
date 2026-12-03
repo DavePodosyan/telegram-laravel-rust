@@ -12,6 +12,7 @@ use laravel::cache;
 use telegram_laravel::api::AsyncTelegramApi;
 use telegram_laravel::api::methods::SendMessageParams;
 use telegram_laravel::payments::{Payload, decode_payload, encode_payload};
+use telegram_laravel::testing::__conversation::ConversationKey;
 use telegram_laravel::testing::{__test_context, TelegramTestExt};
 use telegram_laravel::{
     Bot, Button, Context, Conversation, Flow, Keyboard, Telegram, TelegramServiceProvider, decline, start,
@@ -584,4 +585,47 @@ async fn paid_route_can_start_a_conversation(app: Application) {
         .await
         .expect("the survey is active");
     assert_eq!(survey.answers, 1);
+}
+
+#[laravel::test(app = paying)]
+async fn redelivered_payment_is_delivered_once(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    for _ in 0..2 {
+        app.telegram()
+            .update_id(4300)
+            .successful_payment(Order::Pro, 250)
+            .await
+            .assert_ok();
+    }
+
+    assert_eq!(texts(&telegram), ["Pro 250 charge-4300"]);
+}
+
+#[laravel::test(app = paying)]
+async fn payment_while_the_payer_is_busy_retries_and_is_delivered_once(app: Application) {
+    tokio::time::pause();
+    let telegram = app.swap(Telegram::fake());
+    let key = ConversationKey::new("default", 1001, 0, 1001);
+    let lock = cache::lock(&key.lock_name(), Duration::from_secs(30)).unwrap();
+    assert!(lock.acquire().await.unwrap());
+
+    app.telegram()
+        .update_id(4400)
+        .successful_payment(Order::Pro, 250)
+        .allow_errors()
+        .await
+        .assert_status(503);
+    assert!(texts(&telegram).is_empty(), "{:?}", texts(&telegram));
+
+    assert!(lock.release().await.unwrap());
+    for _ in 0..2 {
+        app.telegram()
+            .update_id(4400)
+            .successful_payment(Order::Pro, 250)
+            .await
+            .assert_ok();
+    }
+
+    assert_eq!(texts(&telegram), ["Pro 250 charge-4400"]);
 }
