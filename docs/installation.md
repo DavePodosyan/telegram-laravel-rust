@@ -1,5 +1,9 @@
 # Installation
 
+| telegram-laravel | laravel-rust | frankenstein |
+| --- | --- | --- |
+| 0.1.x | 0.1.5 - 0.1.x | 0.54 (Bot API 10.5) |
+
 Add the crate to your application:
 
 ```shell

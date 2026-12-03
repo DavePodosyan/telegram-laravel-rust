@@ -8,7 +8,9 @@ use crate::routes;
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_providers(|providers| {
-            providers.add(telegram_laravel::TelegramServiceProvider::new());
+            providers.add(telegram_laravel::TelegramServiceProvider::routes(
+                routes::telegram::routes,
+            ));
         })
         .with_migrations(laravel::db::migrations!("database/migrations"))
         .with_schema(laravel::db::schema!("database/schema"))

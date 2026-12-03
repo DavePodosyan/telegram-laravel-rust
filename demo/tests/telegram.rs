@@ -1,0 +1,63 @@
+use telegram_laravel::testing::prelude::*;
+
+#[laravel::test]
+async fn start_greets_the_user(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/start").await;
+
+    telegram.assert_sent("sendMessage", |p| {
+        p["chat_id"] == 1001 && p["text"].as_str().is_some_and(|text| text.contains("Test"))
+    });
+}
+
+#[laravel::test]
+async fn start_offers_the_ping_button(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/start").await;
+
+    telegram.assert_sent("sendMessage", |p| {
+        p["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == "demo:ping"
+    });
+}
+
+#[laravel::test]
+async fn echo_repeats_its_arguments(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/echo hello there").await;
+
+    telegram.assert_sent("sendMessage", |p| p["text"] == "hello there");
+}
+
+#[laravel::test]
+async fn echo_without_arguments_explains_its_usage(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/echo").await;
+
+    telegram.assert_sent("sendMessage", |p| p["text"] == "Usage: /echo <text>");
+}
+
+#[laravel::test]
+async fn ping_button_answers_pong(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().callback("demo:ping").await;
+
+    telegram.assert_sent("answerCallbackQuery", |p| p["text"] == "pong");
+}
+
+#[laravel::test]
+async fn unknown_text_lists_the_commands(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("what can you do?").await;
+
+    telegram.assert_sent("sendMessage", |p| {
+        p["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("/start") && text.contains("/echo") && text.contains("/ping"))
+    });
+}
