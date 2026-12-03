@@ -1,6 +1,7 @@
 use app::telegram::burst::BurstMessage;
 use app::telegram::commands::Ping;
 use app::telegram::settings::{Lang, Settings, SettingsAction};
+use app::telegram::shop::Purchase;
 use laravel::queue;
 use laravel::rate_limit::TooManyAttempts;
 use telegram_laravel::testing::prelude::*;
@@ -256,7 +257,15 @@ async fn commands_have_descriptions(app: Application) {
     let result = app.command("telegram:commands:sync --dry-run").await;
 
     result.assert_successful();
-    for command in ["/ping - ", "/settings - ", "/survey - ", "/burst - "] {
+    for command in [
+        "/ping - ",
+        "/settings - ",
+        "/survey - ",
+        "/burst - ",
+        "/buy - ",
+        "/refund - ",
+        "/paysupport - ",
+    ] {
         result.assert_output_contains(command);
     }
 }
@@ -308,4 +317,96 @@ async fn burst_messages_are_released_at_the_flood_limit(app: Application) {
     .assert_failed_with::<TooManyAttempts>();
 
     telegram.assert_sent_times("sendMessage", 3);
+}
+
+#[laravel::test]
+async fn burst_stops_when_the_chat_is_unreachable(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+    telegram.fail("sendMessage", 403, "Forbidden: bot was blocked by the user");
+
+    app.job(BurstMessage {
+        chat_id: 1001,
+        number: 1,
+    })
+    .await
+    .assert_succeeded();
+}
+
+#[laravel::test]
+async fn buy_sends_a_one_star_invoice(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/buy").await;
+
+    telegram.assert_sent("sendInvoice", |p| {
+        p["chat_id"] == 1001 && p["title"] == "Test purchase" && p["currency"] == "XTR" && p["prices"][0]["amount"] == 1
+    });
+}
+
+#[laravel::test]
+async fn pre_checkout_is_approved(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().pre_checkout(Purchase::Test, 1).await;
+
+    telegram.assert_approved();
+}
+
+#[laravel::test]
+async fn payment_then_refund(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().successful_payment(Purchase::Test, 1).update_id(42).await;
+    telegram.assert_sent("sendMessage", |p| p["text"] == "Thanks! Payment received.");
+
+    app.telegram().text("/refund").await;
+
+    telegram.assert_sent("refundStarPayment", |p| {
+        p["user_id"] == 1001 && p["telegram_payment_charge_id"] == "charge-42"
+    });
+    telegram.assert_sent("sendMessage", |p| p["text"] == "Refunded.");
+}
+
+#[laravel::test]
+async fn refund_without_payment(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/refund").await;
+
+    telegram.assert_not_sent("refundStarPayment");
+    telegram.assert_sent("sendMessage", |p| p["text"] == "Nothing to refund.");
+}
+
+#[laravel::test]
+async fn paysupport_replies(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/paysupport").await;
+
+    telegram.assert_sent("sendMessage", |p| {
+        p["text"] == "For payment help, message the bot's owner."
+    });
+}
+
+#[laravel::test]
+async fn photo_is_downloaded(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+    telegram.file("photo-large", b"12345".to_vec());
+
+    app.telegram()
+        .update(serde_json::json!({
+            "message": {
+                "message_id": 7,
+                "date": 0,
+                "chat": { "id": 1001, "type": "private", "first_name": "Test" },
+                "from": { "id": 1001, "is_bot": false, "first_name": "Test" },
+                "photo": [
+                    { "file_id": "photo-small", "file_unique_id": "s", "width": 10, "height": 10, "file_size": 2 },
+                    { "file_id": "photo-large", "file_unique_id": "l", "width": 90, "height": 90, "file_size": 5 }
+                ]
+            }
+        }))
+        .await;
+
+    telegram.assert_sent("sendMessage", |p| p["text"] == "Got a photo of 5 bytes.");
 }

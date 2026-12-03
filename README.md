@@ -66,7 +66,7 @@ cd demo
 laravel telegram:run   # in a second terminal
 ```
 
-Its `/burst` command sends 40 messages from a queued job chain, so it only works while the worker that `laravel dev` starts is running. To use the webhook instead of polling, set `APP_URL` to a public https address that reaches the app, such as a tunnel, and run `laravel telegram:webhook:set`.
+Its `/burst` command sends 40 messages from a queued job chain, so it only works while the worker that `laravel dev` starts is running. `/buy` sends a 1 Star invoice, `/refund` refunds the last payment, `/paysupport` answers Telegram's payment-support requirement, and sending a photo or document makes the bot download it and report its size. To use the webhook instead of polling, set `APP_URL` to a public https address that reaches the app, such as a tunnel, and run `laravel telegram:webhook:set`.
 
 ## Documentation
 

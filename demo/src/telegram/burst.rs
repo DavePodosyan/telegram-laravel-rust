@@ -40,8 +40,11 @@ impl BurstMessage {
             .chat_id(self.chat_id)
             .text(format!("Message {} of {BURST}", self.number))
             .build();
-        telegram.send_message(&params).await?;
-
-        Ok(())
+        match telegram.send_message(&params).await {
+            Ok(_) => Ok(()),
+            // Blocked or gone: the rest of the chain has nobody to read it.
+            Err(error) if error.is_unreachable() => Ok(()),
+            Err(error) => Err(error.into()),
+        }
     }
 }
