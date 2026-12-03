@@ -11,6 +11,7 @@ mod config;
 mod console;
 mod context;
 mod conversation;
+mod dedupe;
 mod edit;
 mod errors;
 mod handler;

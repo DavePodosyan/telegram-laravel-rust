@@ -2,6 +2,7 @@ use std::future::Future;
 
 use crate::Context;
 use crate::conversation::{handle_update, is_busy, is_cache_unavailable};
+use crate::dedupe::{self, Claim, InFlight};
 use crate::menu::dispatch::handle_tap;
 use crate::pacing::Budget;
 use crate::reply::answer_if_needed;
@@ -13,7 +14,8 @@ pub(crate) enum Outcome {
     Handled,
     /// A handler failed; report it, and don't ask Telegram to resend.
     Failed(laravel::Error),
-    /// The update was busy, or the cache store failed before it reached a handler; Telegram should resend it.
+    /// The update was busy, another copy of it is still being handled, or the cache store failed
+    /// before it reached a handler; Telegram should resend it.
     Retry(laravel::Error),
 }
 
@@ -27,9 +29,36 @@ impl Outcome {
     }
 }
 
-/// Runs one update through its bot's routes: a menu tap, else the conversation or a route, then the
-/// automatic answer for a callback query nothing answered (except when the update must be retried).
+/// Runs one update through its bot's routes, unless a copy of it was already handled or is still
+/// being handled.
 pub(crate) async fn handle(routes: &Bot, ctx: Context) -> Outcome {
+    if !ctx.api().dedupe {
+        return route(routes, ctx).await;
+    }
+
+    let bot = ctx.bot_name().to_owned();
+    let update_id = i64::from(ctx.update().update_id);
+
+    match dedupe::claim(&bot, update_id).await {
+        Claim::Duplicate => {
+            tracing::debug!(bot, update_id, "Skipping a Telegram update already handled");
+
+            Outcome::Handled
+        }
+        Claim::InFlight => Outcome::Retry(InFlight.into()),
+        Claim::Fresh => {
+            let outcome = route(routes, ctx).await;
+            dedupe::finish(&bot, update_id, &outcome).await;
+
+            outcome
+        }
+        Claim::Unchecked => route(routes, ctx).await,
+    }
+}
+
+/// Routes one update: a menu tap, else the conversation or a route, then the automatic answer for
+/// a callback query nothing answered (except when the update must be retried).
+async fn route(routes: &Bot, ctx: Context) -> Outcome {
     within_update(async {
         let username = if addressed_username(&ctx) {
             match ctx.api().username().await {
@@ -88,5 +117,10 @@ mod tests {
             Outcome::Failed(_)
         ));
         assert!(matches!(Outcome::from_result(Ok(())), Outcome::Handled));
+    }
+
+    #[test]
+    fn an_in_flight_copy_is_busy() {
+        assert!(is_busy(&InFlight.into()));
     }
 }

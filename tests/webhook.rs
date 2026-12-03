@@ -206,7 +206,9 @@ async fn addressed_command_with_failing_get_me_is_ignored(app: Application) {
     post(&app, "default", text("/ping@x")).await.assert_status(200);
     assert_eq!(PINGS.load(Ordering::SeqCst), before);
 
-    post(&app, "default", text("/ping")).await.assert_status(200);
+    let mut ping = text("/ping");
+    ping["update_id"] = 2.into();
+    post(&app, "default", ping).await.assert_status(200);
     assert_eq!(PINGS.load(Ordering::SeqCst), before + 1);
 }
 

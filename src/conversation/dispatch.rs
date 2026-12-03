@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use super::store::{self, ConversationKey, Saved};
 use super::{Ended, Flow, Intent, Registered};
+use crate::dedupe::InFlight;
 use crate::handler::ErasedHandler;
 use crate::router::{Bot, Match};
 use crate::webhook::run_guarded;
@@ -89,11 +90,13 @@ where
         })
 }
 
-/// Whether `error` is an update giving up on waiting for the person's lock or a menu's.
+/// Whether `error` is an update giving up on waiting for the person's lock or a menu's, or finding
+/// another copy of itself still being handled.
 pub(crate) fn is_busy(error: &laravel::Error) -> bool {
-    error.downcast_ref::<LockTimeout>().is_some_and(|timeout| {
-        timeout.name().starts_with(store::PREFIX) || timeout.name().starts_with(menu::store::PREFIX)
-    })
+    error.is::<InFlight>()
+        || error.downcast_ref::<LockTimeout>().is_some_and(|timeout| {
+            timeout.name().starts_with(store::PREFIX) || timeout.name().starts_with(menu::store::PREFIX)
+        })
 }
 
 /// Whether `error` is the cache store failing before the update reached a handler, which Telegram should resend.

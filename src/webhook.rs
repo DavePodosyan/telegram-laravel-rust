@@ -69,7 +69,7 @@ pub async fn webhook(
             tracing::warn!(
                 bot,
                 update_id,
-                "An earlier Telegram update for the same conversation or menu is still being handled; answering 503 so Telegram resends this one"
+                "Another copy of this Telegram update, or an earlier update for the same conversation or menu, is still being handled; answering 503 so Telegram resends this one"
             );
 
             unavailable(&telegram, &error)

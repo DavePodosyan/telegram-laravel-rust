@@ -43,7 +43,16 @@ impl Telegram {
         fake: Option<Arc<FakeState>>,
         client: impl Fn(&BotConfig) -> Client,
     ) -> Self {
-        let clients: HashMap<_, _> = config.bots.iter().map(|bot| (bot.name.clone(), client(bot))).collect();
+        let clients: HashMap<_, _> = config
+            .bots
+            .iter()
+            .map(|bot| {
+                let mut client = client(bot);
+                client.dedupe = bot.dedupe;
+
+                (bot.name.clone(), client)
+            })
+            .collect();
         let names: Vec<_> = config.bots.iter().map(|bot| bot.name.clone()).collect();
 
         let default = clients.get("default").cloned().unwrap_or_else(|| {

@@ -45,6 +45,7 @@ Awaiting panics, instead of sending anything, in three cases:
 | `conversation::<C>()` | Reads the saved [conversation](conversations.md) instead of sending. |
 | `menu::<M>()` | Reads the saved state of a [menu](menus.md) instead of sending. |
 | `bot("admin")` | Sends to this bot instead of `default`. It must be registered. |
+| `update_id(500)` | Sends the update with this `update_id`. Send the same id twice to test a [duplicate update](running.md#duplicate-updates), which is handled once. |
 | `allow_errors()` | Returns the response even when the handler failed. |
 | `enqueue()` | Queues the update for [`telegram:run`](#polling) instead of posting it. |
 
@@ -205,7 +206,7 @@ async fn polling_answers_ping(app: Application) {
 }
 ```
 
-`enqueue()` returns the update's `update_id`. Each fake numbers its queued updates from `1`, unless the JSON passed to `update` has its own. The fake reports no webhook to `getWebhookInfo`, so `telegram:run` starts. Call `respond("getWebhookInfo", json!({"url": "https://example.com/hook"}))` to test the refusal. Handler errors don't fail the test here, since the poller logs and reports them as in production.
+`enqueue()` returns the update's `update_id`. Each fake numbers its queued updates from `1`, unless `update_id` sets one or the JSON passed to `update` has its own. The fake reports no webhook to `getWebhookInfo`, so `telegram:run` starts. Call `respond("getWebhookInfo", json!({"url": "https://example.com/hook"}))` to test the refusal. Handler errors don't fail the test here, since the poller logs and reports them as in production.
 
 ## Pacing
 

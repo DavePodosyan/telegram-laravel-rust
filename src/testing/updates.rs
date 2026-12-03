@@ -43,6 +43,7 @@ impl TelegramTestExt for Application {
             topic: None,
             allow_errors: false,
             kind: None,
+            update_id: None,
         }
     }
 }
@@ -67,6 +68,7 @@ pub struct UpdateBuilder<'a> {
     topic: Option<i32>,
     allow_errors: bool,
     kind: Option<Kind>,
+    update_id: Option<i64>,
 }
 
 impl UpdateBuilder<'_> {
@@ -185,6 +187,13 @@ impl UpdateBuilder<'_> {
         None
     }
 
+    /// Sends the update with this `update_id`, such as the same id twice to see a redelivered
+    /// update handled once.
+    pub fn update_id(mut self, id: i64) -> Self {
+        self.update_id = Some(id);
+        self
+    }
+
     /// Returns the response even when the handler failed, as it would in production.
     pub fn allow_errors(mut self) -> Self {
         self.allow_errors = true;
@@ -263,7 +272,8 @@ impl UpdateBuilder<'_> {
     pub async fn enqueue(self) -> i64 {
         let telegram = self.app.resolve::<Telegram>().await;
         let (fake, mut update) = self.prepare(&telegram, "enqueueing");
-        let has_id = matches!(&self.kind, Some(Kind::Raw(raw)) if raw.get("update_id").is_some());
+        let has_id =
+            self.update_id.is_some() || matches!(&self.kind, Some(Kind::Raw(raw)) if raw.get("update_id").is_some());
 
         if !has_id {
             update["update_id"] = fake.next_update_id().into();
@@ -308,7 +318,11 @@ impl UpdateBuilder<'_> {
             Kind::Tap(data) => fake.tap_target(&self.bot, self.chat.unwrap_or(self.from as i64), self.topic, data),
             _ => None,
         };
-        let update = build(kind, self.from, self.chat, self.topic, tapped.as_ref());
+        let mut update = build(kind, self.from, self.chat, self.topic, tapped.as_ref());
+
+        if let Some(id) = self.update_id {
+            update["update_id"] = id.into();
+        }
 
         if !self.allow_errors
             && let Err(error) = serde_json::from_value::<Update>(update.clone())

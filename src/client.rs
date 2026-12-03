@@ -160,6 +160,8 @@ pub struct Client {
     pub(crate) unregistered: Option<String>,
     /// Whether this client's transport paces calls to Telegram's flood limits.
     pub(crate) paced: bool,
+    /// Whether this bot handles an update Telegram delivers twice once.
+    pub(crate) dedupe: bool,
 }
 
 impl Client {
@@ -178,6 +180,7 @@ impl Client {
             fake,
             unregistered: None,
             paced,
+            dedupe: false,
         }
     }
 

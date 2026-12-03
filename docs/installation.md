@@ -34,7 +34,7 @@ TELEGRAM_WEBHOOK_SECRET=a-long-random-string
 TELEGRAM_USERNAME=my_bot
 ```
 
-`TELEGRAM_USERNAME` is optional, and may be written with or without a leading `@`. A missing token does not stop the application from booting, so tests and local tooling run without one. `TELEGRAM_MAX_WAIT` and `TELEGRAM_PACING` tune how calls are [paced](running.md#pacing) to Telegram's flood limits.
+`TELEGRAM_USERNAME` is optional, and may be written with or without a leading `@`. A missing token does not stop the application from booting, so tests and local tooling run without one. `TELEGRAM_MAX_WAIT` and `TELEGRAM_PACING` tune how calls are [paced](running.md#pacing) to Telegram's flood limits, and `TELEGRAM_DEDUPE=false` turns off [duplicate-update protection](running.md#duplicate-updates).
 
 Declare the bot's handlers in `src/routes/telegram.rs`:
 
@@ -86,4 +86,4 @@ Laravel Rust gives each request 30 seconds by default and answers `503 Service U
 
 ## Several servers
 
-[Conversations](conversations.md) and [menus](menus.md) are kept in the app's cache, so an app that runs on more than one server needs a cache store they share, such as `CACHE_STORE=database` or `redis`. With the in-memory store, each server has its own conversations and menus.
+[Conversations](conversations.md), [menus](menus.md), [pacing](running.md#pacing) counts and [duplicate-update](running.md#duplicate-updates) claims are kept in the app's cache, so an app that runs on more than one server needs a cache store they share, such as `CACHE_STORE=database` or `redis`. With the in-memory store, each server has its own conversations and menus, and a duplicate update arriving at another server is handled again.

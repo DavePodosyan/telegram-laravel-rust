@@ -197,6 +197,23 @@ To keep messages to one chat in order, dispatch them as a chain with `queue::cha
 
 Set `TELEGRAM_PACING=false` (`TELEGRAM_ADMIN_PACING=false` for `admin`) to send every call straight away. Telegram's own `429`s are then returned without retrying.
 
+## Duplicate updates
+
+Telegram can deliver an update more than once: it resends an update whose webhook request failed or timed out, and a poller that stops before confirming a batch gets it again. Each bot handles an update once, by its `update_id`, whether it arrives through the webhook or `telegram:run`.
+
+Before an update is routed, its id is claimed in the cache as `running` for 60 seconds. When the update ends:
+
+- Handled, or its handler failed: the id is kept as `done` for 24 hours, as long as Telegram keeps an undelivered update. A copy arriving later is skipped with a `debug` log. A failed handler is reported once, not run again.
+- Retried, because the person's conversation or menu was busy or the cache failed before a handler ran: the claim is dropped, so Telegram's resend is handled.
+
+A copy that arrives while the first is still `running` is retried rather than skipped: the webhook answers `503` so Telegram resends it later, and `telegram:run` backs off and tries again, as it does for a busy conversation. If the first copy ends up retried, the resend is handled; if it ends `done`, the resend is skipped. An update is never lost because a copy of it was seen.
+
+A process that crashes or is killed mid-handler leaves its claim `running` until it expires after 60 seconds, and Telegram's resend after that is handled. A crash after a handler's side effects but before the update is marked `done` can run the handler again, so make lasting side effects safe to repeat by keying them on an id from the update, such as a payment's `telegram_payment_charge_id`.
+
+The claims live in the application's cache, so every process handling a bot, web servers and pollers alike, must share the store, such as `CACHE_STORE=database` or `redis`. The in-memory `array` store protects one process only. If the cache fails, the update is handled anyway and a warning is logged.
+
+Set `TELEGRAM_DEDUPE=false` (`TELEGRAM_ADMIN_DEDUPE=false` for `admin`) to handle every copy.
+
 ## Testing
 
 `app.telegram().text("/start").enqueue()` queues an update for `telegram:run --once`, and `Telegram::fake().paced(&app)` paces the fake as production does. See [testing](testing.md#polling) and [testing pacing](testing.md#pacing).

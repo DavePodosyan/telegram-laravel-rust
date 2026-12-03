@@ -64,6 +64,7 @@ impl ServiceProvider for TelegramServiceProvider {
                     max_wait: Duration::from_secs(
                         env.get::<u64>(&format!("{prefix}MAX_WAIT")).unwrap_or(DEFAULT_MAX_WAIT),
                     ),
+                    dedupe: env.get::<bool>(&format!("{prefix}DEDUPE")).unwrap_or(true),
                 }
             })
             .collect();

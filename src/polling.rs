@@ -338,7 +338,7 @@ async fn handle_update(routes: &Bot, client: &Client, update: Update) {
                         bot,
                         update_id,
                         retry_in_seconds = wait.as_secs(),
-                        "An earlier Telegram update for the same conversation or menu is still being handled; retrying"
+                        "Another copy of this Telegram update, or an earlier update for the same conversation or menu, is still being handled; retrying"
                     );
                 } else {
                     tracing::warn!(

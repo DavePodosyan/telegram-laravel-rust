@@ -13,6 +13,8 @@ pub struct BotConfig {
     /// The longest a call, or a whole update, waits for pacing and 429 retries. From
     /// `TELEGRAM_MAX_WAIT`, in seconds; 10 by default.
     pub max_wait: Duration,
+    /// Whether an update Telegram delivers twice is handled once. `TELEGRAM_DEDUPE=false` turns it off.
+    pub dedupe: bool,
 }
 
 impl BotConfig {
@@ -39,6 +41,7 @@ impl fmt::Debug for BotConfig {
             .field("username", &self.username)
             .field("pacing", &self.pacing)
             .field("max_wait", &self.max_wait)
+            .field("dedupe", &self.dedupe)
             .finish()
     }
 }
