@@ -78,5 +78,6 @@ pub(crate) enum Intent {
         state: Value,
         timeout: Duration,
     },
-    End,
+    /// Ends the person's conversation, telling it why unless its own step recorded this.
+    End(Ended),
 }

@@ -59,6 +59,7 @@ impl Conversation for Signup {
                 ctx.end_conversation().await?;
                 return Err(laravel::abort_with(500, "the step broke"));
             }
+            "instant" => return Ok(Flow::Pass),
             _ => {}
         }
 
@@ -128,6 +129,23 @@ impl Conversation for Unregistered {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+struct Instant;
+
+impl Conversation for Instant {
+    const NAME: &'static str = "instant";
+
+    async fn start(&mut self, ctx: Context) -> laravel::Result<Flow> {
+        ctx.reply("All done at once.").await?;
+
+        Ok(Flow::End)
+    }
+
+    async fn handle(&mut self, _: Context) -> laravel::Result<Flow> {
+        Ok(Flow::Wait)
+    }
+}
+
 #[derive(Clone)]
 struct Greeting(&'static str);
 
@@ -158,6 +176,10 @@ async fn start_unregistered(ctx: Context) -> laravel::Result<()> {
     ctx.start(Unregistered).await
 }
 
+async fn start_instant(ctx: Context) -> laravel::Result<()> {
+    ctx.start(Instant).await
+}
+
 async fn greet(ctx: Context, next: Next) -> laravel::Result<()> {
     ctx.set(Greeting("hello from the conversation's middleware"));
 
@@ -168,7 +190,9 @@ fn routes(bot: &mut Bot) {
     bot.conversation::<Signup>();
     bot.conversation::<Checkout>();
     bot.command("signup", start::<Signup>);
+    bot.conversation::<Instant>();
     bot.command("unregistered", start_unregistered);
+    bot.message(start_instant).when(|ctx| ctx.text() == Some("instant"));
     bot.message(route);
 }
 
@@ -268,6 +292,18 @@ async fn starting_from_a_step_hands_over(app: Application) {
         .expect("checkout is active");
     assert_eq!(checkout.item, "");
     assert!(Calls::all().await.is_empty(), "ended ran: {:?}", Calls::all().await);
+}
+
+#[laravel::test(app = app)]
+async fn starting_a_conversation_that_ends_at_once_still_replaces(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/signup").await;
+    app.telegram().text("instant").await;
+
+    telegram.assert_sent("sendMessage", |p| p["text"] == "All done at once.");
+    assert_eq!(Calls::all().await, ["signup ended: Replaced"]);
+    assert!(app.telegram().conversation::<Signup>().await.is_none());
 }
 
 #[laravel::test(app = app)]

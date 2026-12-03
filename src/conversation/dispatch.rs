@@ -132,9 +132,9 @@ async fn apply(
     let outgoing = active.filter(|active| Some(active.registered.name) != recorded_by);
 
     match intent {
-        Intent::End => {
+        Intent::End(reason) => {
             if let Some(outgoing) = outgoing {
-                end(outgoing, ctx, Ended::Cancelled).await?;
+                end(outgoing, ctx, reason).await?;
             }
 
             store::delete(key).await

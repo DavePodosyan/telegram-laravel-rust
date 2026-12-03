@@ -9,7 +9,7 @@ use crate::client::Client;
 use crate::conversation::{ConversationKey, Intent, store};
 use crate::reply::{AnswerCallbackBuilder, ReplyBuilder};
 use crate::webhook::Routers;
-use crate::{Conversation, Flow};
+use crate::{Conversation, Ended, Flow};
 
 type Values = Mutex<HashMap<TypeId, Box<dyn Any + Send + Sync>>>;
 
@@ -199,8 +199,9 @@ impl Context {
 
     /// Starts `conversation` for the person behind this update, replacing the conversation they're in.
     ///
-    /// Its `start` runs right away. It becomes the active conversation once the update has been handled
-    /// without an error, unless `start` returned [`Flow::End`] or [`Flow::Pass`].
+    /// Its `start` runs right away. Once the update has been handled without an error, it becomes the
+    /// active conversation, unless `start` returned [`Flow::End`] or [`Flow::Pass`]; the conversation it
+    /// replaces ends either way.
     pub async fn start<C: Conversation>(&self, mut conversation: C) -> laravel::Result<()> {
         if ConversationKey::for_update(self).is_none() {
             return Err(laravel::abort_with(
@@ -240,22 +241,23 @@ impl Context {
             ));
         }
 
-        if conversation.start(self.clone()).await? == Flow::Wait {
-            let state = serde_json::to_value(&conversation)?;
-
-            self.record(Intent::Start {
+        let intent = match conversation.start(self.clone()).await? {
+            Flow::Wait => Intent::Start {
                 name: C::NAME,
-                state,
+                state: serde_json::to_value(&conversation)?,
                 timeout: C::TIMEOUT,
-            });
-        }
+            },
+            Flow::End | Flow::Pass => Intent::End(Ended::Replaced),
+        };
+
+        self.record(intent);
 
         Ok(())
     }
 
     /// Ends the conversation the person behind this update is in, if any, once the update has been handled without an error.
     pub async fn end_conversation(&self) -> laravel::Result<()> {
-        self.record(Intent::End);
+        self.record(Intent::End(Ended::Cancelled));
 
         Ok(())
     }
