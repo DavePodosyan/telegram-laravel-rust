@@ -28,7 +28,7 @@ impl Payload for Order {
     const PREFIX: &'static str = "order";
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 struct Note {
     text: String,
 }
@@ -102,6 +102,34 @@ fn decoding_the_wrong_prefix_names_the_payload_routes() {
     assert!(error.contains("invoice payload `note:hi`"), "{error}");
     assert!(error.contains("ctx.payload"), "{error}");
     assert!(!error.contains("button"), "{error}");
+}
+
+#[derive(Serialize, Deserialize)]
+struct Basket {
+    items: Vec<u32>,
+}
+
+impl Payload for Basket {
+    const PREFIX: &'static str = "basket";
+}
+
+#[test]
+fn payload_encoding_errors_say_invoice_payload() {
+    let error = encode_payload(&Basket { items: vec![1] }).unwrap_err().to_string();
+
+    assert!(error.contains("as invoice payload"), "{error}");
+    assert!(error.contains("Invoice payload fields can be numbers"), "{error}");
+    assert!(error.contains("put an id in the payload"), "{error}");
+    assert!(!error.to_lowercase().contains("callback data"), "{error}");
+    assert!(!error.contains("button"), "{error}");
+}
+
+#[test]
+fn payload_decoding_errors_say_invoice_payload() {
+    let error = decode_payload::<Note>("note:a\\qb").unwrap_err().to_string();
+
+    assert!(error.contains("isn't an escape invoice payload uses"), "{error}");
+    assert!(!error.contains("callback data"), "{error}");
 }
 
 #[laravel::test(app = app)]

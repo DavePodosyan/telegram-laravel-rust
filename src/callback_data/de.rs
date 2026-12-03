@@ -59,7 +59,7 @@ fn unescape(field: &str) -> Result<String, Error> {
             Some(escaped @ ('\\' | ':')) => value.push(escaped),
             Some(other) => {
                 return Err(Error(format!(
-                    "`\\{other}` isn't an escape callback data uses (only `\\:`, `\\\\`, and `\\0` as a whole field)"
+                    "`\\{other}` isn't an escape {{noun}} uses (only `\\:`, `\\\\`, and `\\0` as a whole field)"
                 )));
             }
             None => return Err(Error("the field ends in an unescaped `\\`".to_owned())),
@@ -88,9 +88,7 @@ impl<'de> Deserializer<'de> for Top<'_> {
     type Error = Error;
 
     fn deserialize_any<V: Visitor<'de>>(self, _: V) -> Result<V::Value, Error> {
-        Err(Error(
-            "callback data types must be a struct, unit struct or enum".to_owned(),
-        ))
+        Err(Error("{noun} types must be a struct, unit struct or enum".to_owned()))
     }
 
     fn deserialize_unit<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
@@ -324,7 +322,7 @@ impl<'de> Deserializer<'de> for Field<'_> {
 
     fn deserialize_any<V: Visitor<'de>>(self, _: V) -> Result<V::Value, Error> {
         Err(Error(
-            "this field's type can't be read from callback data; use numbers, `bool`, `char`, strings, enums without data, or `Option` of those".to_owned(),
+            "this field's type can't be read from {noun}; use numbers, `bool`, `char`, strings, enums without data, or `Option` of those".to_owned(),
         ))
     }
 
@@ -422,7 +420,7 @@ impl<'de> VariantAccess<'de> for UnitVariant {
 
 fn data_variant(variant: &str) -> Error {
     Error(format!(
-        "the variant `{variant}` carries data, which callback data fields can't hold"
+        "the variant `{variant}` carries data, which {{noun}} fields can't hold"
     ))
 }
 

@@ -99,9 +99,16 @@ pub fn decode<T: CallbackData>(data: &str) -> laravel::Result<T> {
 }
 
 /// What differs between the places this format is used: button data and invoice payloads.
+///
+/// The messages from [`ser`] and [`de`] name the kind as `{noun}`, `{Noun}` and `{look_up}`;
+/// [`Kind::fill`] puts the kind's words in.
 pub(crate) struct Kind {
     /// What the text is called in messages.
     noun: &'static str,
+    /// The noun at the start of a sentence.
+    title: &'static str,
+    /// Where to keep details that can't be fields.
+    look_up: &'static str,
     /// The most bytes Telegram accepts.
     limit: usize,
     /// What to do about a value that doesn't fit.
@@ -114,6 +121,8 @@ pub(crate) struct Kind {
 
 pub(crate) const CALLBACK: Kind = Kind {
     noun: "callback data",
+    title: "Callback data",
+    look_up: "put an id in the button and look the details up when it's pressed.",
     limit: 64,
     over_limit: "Shorten the prefix and values, or store the details and put their id in the button.",
     routing: "Route it with bot.callback_data::<{type}>(..), which only passes data with that prefix.",
@@ -122,6 +131,8 @@ pub(crate) const CALLBACK: Kind = Kind {
 
 pub(crate) const PAYLOAD: Kind = Kind {
     noun: "invoice payload",
+    title: "Invoice payload",
+    look_up: "put an id in the payload and look the details up when it comes back.",
     limit: 128,
     over_limit: "Store the details and put their id in the payload.",
     routing: "Route it with bot.pre_checkout::<{type}>(..), bot.paid::<{type}>(..) or bot.refunded::<{type}>(..), which only pass payloads with that prefix, and read it with ctx.payload::<{type}>().",
@@ -129,6 +140,14 @@ pub(crate) const PAYLOAD: Kind = Kind {
 };
 
 impl Kind {
+    /// Puts this kind's words into a message from [`ser`] or [`de`].
+    fn fill(&self, message: &str) -> String {
+        message
+            .replace("{noun}", self.noun)
+            .replace("{Noun}", self.title)
+            .replace("{look_up}", self.look_up)
+    }
+
     /// Explains what's wrong with `owner`'s `prefix`, or `None` when it is usable.
     pub(crate) fn invalid_prefix(&self, prefix: &str, owner: &str) -> Option<String> {
         (prefix.is_empty() || prefix.contains(':')).then(|| {
@@ -151,7 +170,7 @@ pub(crate) fn encode_with<T: Serialize + DeserializeOwned>(
 
     let rest = &data[prefix.len()..];
     let read_back = de::from_fields::<T>(rest)
-        .map_err(|error| error.to_string())
+        .map_err(|error| kind.fill(&error.to_string()))
         .and_then(|decoded| match write(kind, prefix, &decoded) {
             Ok(again) if again == data => Ok(()),
             Ok(again) => Err(format!("it reads back as `{again}`")),
@@ -163,7 +182,7 @@ pub(crate) fn encode_with<T: Serialize + DeserializeOwned>(
             format!(
                 "`{}` encodes to `{data}`, which doesn't decode back to the same value: {error}. {}",
                 type_name::<T>(),
-                ser::POSITIONAL,
+                kind.fill(ser::POSITIONAL),
             ),
         ));
     }
@@ -189,7 +208,12 @@ fn write<T: Serialize>(kind: &Kind, prefix: &str, value: &T) -> laravel::Result<
     let fields = ser::to_fields(value).map_err(|error| {
         laravel::abort_with(
             500,
-            format!("Can't encode `{}` as {}: {error}", type_name::<T>(), kind.noun),
+            format!(
+                "Can't encode `{}` as {}: {}",
+                type_name::<T>(),
+                kind.noun,
+                kind.fill(&error.to_string()),
+            ),
         )
     })?;
 
@@ -221,9 +245,10 @@ pub(crate) fn decode_with<T: DeserializeOwned>(kind: &Kind, prefix: &str, data: 
         laravel::abort_with(
             500,
             format!(
-                "The {} `{data}` doesn't decode as `{}`: {error}. {}",
+                "The {} `{data}` doesn't decode as `{}`: {}. {}",
                 kind.noun,
                 type_name::<T>(),
+                kind.fill(&error.to_string()),
                 kind.stale,
             ),
         )

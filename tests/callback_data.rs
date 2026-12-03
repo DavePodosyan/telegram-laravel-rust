@@ -362,3 +362,15 @@ fn multibyte_text_beside_escapes_round_trips() {
 
     assert_eq!(decode::<Text>("t:\\:日::\\:").unwrap().value, ":日");
 }
+
+#[test]
+fn error_messages_name_callback_data() {
+    assert_eq!(
+        message(encode(&Listed { items: vec![1] }).unwrap_err()),
+        "Can't encode `callback_data::Listed` as callback data: field `items` is a sequence. Callback data fields can be numbers, `bool`, `char`, strings, enums without data, or `Option` of those; put an id in the button and look the details up when it's pressed."
+    );
+    assert_eq!(
+        message(decode::<Text>("t:a\\x::z").unwrap_err()),
+        "The callback data `t:a\\x::z` doesn't decode as `callback_data::Text`: field `value`: `\\x` isn't an escape callback data uses (only `\\:`, `\\\\`, and `\\0` as a whole field). Buttons made before the type changed stop decoding when a variant is renamed, or a field is removed, reordered or retyped; add new fields at the end with #[serde(default)]."
+    );
+}
