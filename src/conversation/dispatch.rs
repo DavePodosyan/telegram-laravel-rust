@@ -7,7 +7,7 @@ use super::store::{self, ConversationKey, Saved};
 use super::{Ended, Flow, Intent, Registered};
 use crate::Context;
 use crate::handler::ErasedHandler;
-use crate::router::Bot;
+use crate::router::{Bot, Match};
 use crate::webhook::run_guarded;
 
 /// The conversation the person behind an update is in, with its saved state.
@@ -28,10 +28,28 @@ pub(crate) async fn handle_update(bot: &Bot, ctx: Context, username: Option<&str
         return apply(&ctx, &key, None, None).await;
     };
 
+    let matched = if active.registered.captures_everything {
+        None
+    } else {
+        bot.find(&ctx, username)
+    };
+
+    if let Some(matched) = matched.as_ref().filter(|matched| matched.interrupts) {
+        end(active, &ctx, Ended::Interrupted).await?;
+        store::delete(&key).await?;
+        run(matched, ctx.clone()).await?;
+
+        return apply(&ctx, &key, None, None).await;
+    }
+
     match step(&active, &ctx).await? {
         Some((Flow::Pass, _)) => {
             ctx.set_running_conversation(None);
-            route(bot, ctx.clone(), username).await?;
+
+            match matched {
+                Some(matched) => run(&matched, ctx.clone()).await?,
+                None => route(bot, ctx.clone(), username).await?,
+            }
 
             apply(&ctx, &key, Some(active), None).await
         }
@@ -61,9 +79,13 @@ async fn route(bot: &Bot, ctx: Context, username: Option<&str>) -> laravel::Resu
         return Ok(());
     };
 
-    let ctx = ctx.with_match(matched.command_args, matched.callback_data);
+    run(&matched, ctx).await
+}
 
-    run_guarded(&matched.middleware, matched.handler, ctx).await
+async fn run(matched: &Match, ctx: Context) -> laravel::Result<()> {
+    let ctx = ctx.with_match(matched.command_args.clone(), matched.callback_data.clone());
+
+    run_guarded(&matched.middleware, matched.handler.clone(), ctx).await
 }
 
 /// Runs the conversation's `handle` behind its middleware: `None` when a middleware didn't let it run.

@@ -73,7 +73,6 @@ impl<C: Conversation> Runtime for Typed<C> {
 pub(crate) struct Registered {
     pub name: &'static str,
     pub timeout: Duration,
-    #[expect(dead_code, reason = "read once commands can interrupt conversations")]
     pub captures_everything: bool,
     pub middleware: Vec<ErasedMiddleware>,
     pub runtime: Arc<dyn Runtime>,

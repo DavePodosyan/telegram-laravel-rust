@@ -31,7 +31,7 @@ pub enum Flow {
 /// Why a conversation stopped without finishing on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ended {
-    /// A command or button route took over.
+    /// A command, button or `ends_conversation()` route took over.
     Interrupted,
     /// A handler called `ctx.end_conversation()`.
     Cancelled,

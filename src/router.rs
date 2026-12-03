@@ -32,6 +32,7 @@ pub struct Route {
     handler: ErasedHandler,
     middleware: Vec<ErasedMiddleware>,
     filters: Vec<Predicate>,
+    ends_conversation: bool,
 }
 
 /// What a route matched: the handler to run and what to attach to its [`Context`].
@@ -40,6 +41,8 @@ pub(crate) struct Match {
     pub middleware: Vec<ErasedMiddleware>,
     pub command_args: Option<String>,
     pub callback_data: Option<String>,
+    /// Whether the route ends the person's conversation instead of letting it handle the update.
+    pub interrupts: bool,
 }
 
 /// Middleware that isn't registered yet.
@@ -183,6 +186,7 @@ impl Bot {
             handler: erase_handler(handler),
             middleware: self.middleware.clone(),
             filters: Vec::new(),
+            ends_conversation: false,
         }
     }
 
@@ -201,6 +205,15 @@ impl Route {
     /// Only matches updates `predicate` accepts. Calling it again requires every predicate to accept.
     pub fn when(&mut self, predicate: impl Fn(&Context) -> bool + Send + Sync + 'static) -> &mut Self {
         self.filters.push(Box::new(predicate));
+
+        self
+    }
+
+    /// Ends the person's conversation when this route matches, the way a command or callback route does.
+    ///
+    /// A conversation that captures everything still gets the update.
+    pub fn ends_conversation(&mut self) -> &mut Self {
+        self.ends_conversation = true;
 
         self
     }
@@ -243,6 +256,7 @@ impl Route {
             middleware: self.middleware.clone(),
             command_args,
             callback_data,
+            interrupts: self.ends_conversation || matches!(self.kind, Kind::Command(_) | Kind::Callback(_)),
         })
     }
 }
