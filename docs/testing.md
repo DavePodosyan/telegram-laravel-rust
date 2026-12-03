@@ -39,11 +39,13 @@ Awaiting panics, instead of sending anything, in three cases:
 | `callback("vote:yes")` | A button press with this callback data, on a message from the bot. |
 | `update(json!({ ... }))` | Sends this update as is. An `update_id` is added when it has none. |
 | `from(42)` | The sender's user id. Defaults to `1001`. |
-| `chat(-100)` | The chat id. Defaults to the sender's id. |
+| `chat(-100)` | The chat id. Defaults to the sender's id. A negative id is a group the sender writes in. |
+| `topic(5)` | Sends the message in this forum topic, which makes the chat a forum supergroup. |
+| `conversation::<C>()` | Reads the saved [conversation](conversations.md) instead of sending. |
 | `bot("admin")` | Sends to this bot instead of `default`. It must be registered. |
 | `allow_errors()` | Returns the response even when the handler failed. |
 
-The sender is `{ id: 1001, first_name: "Test" }` unless you call `from`. The simulated chat is always a private chat, even when you pass a group id to `chat`. To test a group, supergroup or channel, send the whole update with `update`:
+The sender is `{ id: 1001, first_name: "Test" }` unless you call `from`. The simulated chat is a private chat, unless you pass a negative id to `chat`, which makes it a group. To test a supergroup with other details, or a channel, send the whole update with `update`:
 
 ```rust
 app.telegram()
@@ -89,6 +91,17 @@ When nothing was sent, the list reads `Calls made: none`.
 Upload contents are not recorded, and the fake never opens the file. A file sent from a path shows up in the params as its path, so a `send_photo` with `PathBuf::from("cat.jpg")` is checked with `p["photo"]["path"] == "cat.jpg"`. A file ID or URL is the plain string: `p["photo"] == "https://example.com/cat.jpg"`.
 
 Assertions panic with `Telegram assertions need the fake. Swap it in first: let telegram = app.swap(Telegram::fake());` when called on a `Telegram` that is not the fake.
+
+## Conversations
+
+`app.telegram().conversation::<C>().await` doesn't send anything. It returns the saved `C` for the builder's bot, sender and chat, or `None` when no conversation is active. It panics with a hint when a different conversation is active, naming it. Move the clock with `app.travel(61.minutes())` to test timeouts. See [conversations](conversations.md#testing).
+
+```rust
+app.telegram().text("/signup").await;
+
+let signup = app.telegram().conversation::<Signup>().await.expect("signup is active");
+assert_eq!(signup.name, "");
+```
 
 ## Setting responses
 

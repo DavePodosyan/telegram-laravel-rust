@@ -55,6 +55,7 @@ The `demo/` application in this repository is a small working bot.
 - [Routing](docs/routing.md): commands, messages, callbacks and fallbacks
 - [Handlers](docs/handlers.md): the `Context`, replying and keyboards
 - [Middleware](docs/middleware.md): running code around handlers and sharing values
+- [Conversations](docs/conversations.md): multi-step exchanges that wait for the person's answers
 - [Sending messages](docs/sending.md): the `Telegram` service outside handlers
 - [Multiple bots](docs/multiple-bots.md)
 - [Testing](docs/testing.md): simulated updates and assertions

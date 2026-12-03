@@ -48,7 +48,7 @@ pub async fn pong(ctx: Context) -> laravel::Result<()> {
 
 pub async fn help(ctx: Context) -> laravel::Result<()> {
     ctx.reply(
-        "Commands:\n/start - say hello\n/echo <text> - repeat the text\n/ping - show the ping button\nOr just say hi.",
+        "Commands:\n/start - say hello\n/echo <text> - repeat the text\n/ping - show the ping button\n/survey - answer two questions\nOr just say hi.",
     )
     .await?;
 

@@ -108,3 +108,52 @@ async fn other_messages_are_not_greeted(app: Application) {
     });
     telegram.assert_sent_times("sendMessage", 1);
 }
+
+fn last_text(telegram: &Telegram) -> String {
+    telegram
+        .sent("sendMessage")
+        .last()
+        .and_then(|call| call.params["text"].as_str().map(str::to_owned))
+        .expect("a message was sent")
+}
+
+#[laravel::test]
+async fn survey_asks_two_questions_then_summarises(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/survey").await;
+    assert_eq!(last_text(&telegram), "What's your name?");
+
+    app.telegram().text("Dav").await;
+    assert_eq!(last_text(&telegram), "What's your favourite colour?");
+
+    app.telegram().text("blue").await;
+    let summary = last_text(&telegram);
+    assert!(summary.contains("Dav") && summary.contains("blue"), "{summary}");
+
+    app.telegram().text("hi").await;
+    assert_eq!(last_text(&telegram), "Hello, Test!");
+}
+
+#[laravel::test]
+async fn start_interrupts_the_survey(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/survey").await;
+    app.telegram().text("/start").await;
+    assert!(last_text(&telegram).starts_with("Hello, Test!"));
+
+    app.telegram().text("Dav").await;
+    assert!(last_text(&telegram).starts_with("Commands:"));
+}
+
+#[laravel::test]
+async fn the_survey_expires_after_an_hour(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/survey").await;
+    app.travel(61.minutes());
+    app.telegram().text("hi").await;
+
+    assert_eq!(last_text(&telegram), "Hello, Test!");
+}
