@@ -103,6 +103,15 @@ async fn check(bot: &Bot, ctx: &Context, query: &PreCheckoutQuery) -> Outcome {
                 "The pre-checkout check took longer than 8 seconds, so the payment was declined. Telegram allows 10 seconds for the answer; do slow work in the paid route instead.",
             ))
         }),
+        None if bot.rejects_payload(&query.invoice_payload) => {
+            tracing::warn!(
+                bot = ctx.bot_name(),
+                payload = query.invoice_payload,
+                "A Telegram pre-checkout query's payload has a payment route's prefix but doesn't decode; declining it"
+            );
+
+            Err(decline(SOMETHING_WENT_WRONG))
+        }
         None => {
             if bot.checks_pre_checkout() {
                 tracing::warn!(

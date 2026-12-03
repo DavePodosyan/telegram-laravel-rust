@@ -629,3 +629,31 @@ async fn payment_while_the_payer_is_busy_retries_and_is_delivered_once(app: Appl
 
     assert_eq!(texts(&telegram), ["Pro 250 charge-4400"]);
 }
+
+#[laravel::test(app = checked)]
+async fn undecodable_payload_with_a_check_prefix_is_declined(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().pre_checkout(Gift, 250).await.assert_ok();
+
+    telegram.assert_declined("Something went wrong. Please try again.");
+    telegram.assert_sent_times("answerPreCheckoutQuery", 1);
+}
+
+#[laravel::test(app = paying)]
+async fn undecodable_payload_with_a_paid_prefix_is_declined(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().pre_checkout(Gift, 250).await.assert_ok();
+
+    telegram.assert_declined("Something went wrong. Please try again.");
+}
+
+#[laravel::test(app = one_prefix_per_kind)]
+async fn payload_another_kind_of_route_decodes_is_approved(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().pre_checkout(Gift, 250).await.assert_ok();
+
+    telegram.assert_approved();
+}

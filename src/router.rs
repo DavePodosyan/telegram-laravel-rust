@@ -198,7 +198,9 @@ impl Bot {
     ///
     /// Returning `Ok` approves; returning [`decline`](crate::decline) declines with its reason; any
     /// other error, a panic, or taking longer than 8 seconds declines with a generic reason and
-    /// reports the error. A pre-checkout query that no route matches is approved. The handler reads
+    /// reports the error. A pre-checkout query whose payload has the prefix of a `pre_checkout` or
+    /// `paid` route but doesn't decode as any such route's type is declined with the generic
+    /// reason; any other query that no route matches is approved. The handler reads
     /// the value with [`ctx.payload::<T>()`](Context::payload). Pre-checkout queries never reach
     /// conversations, so `.ends_conversation()` has no effect, and neither has `.description(..)`.
     ///
@@ -412,6 +414,26 @@ impl Bot {
     /// The first payment route, in registration order, that matches the update's invoice payload.
     pub(crate) fn find_payment(&self, ctx: &Context) -> Option<Match> {
         self.payments.iter().find_map(|route| route.matches(ctx, None))
+    }
+
+    /// Whether a `pre_checkout` or `paid` route claims the invoice payload's prefix but none of
+    /// those routes' types decodes it: a payment the bot couldn't check or deliver.
+    pub(crate) fn rejects_payload(&self, data: &str) -> bool {
+        let mut claiming = self
+            .payments
+            .iter()
+            .filter_map(|route| match route.kind {
+                Kind::Payment {
+                    payment: Payment::PreCheckout | Payment::Paid,
+                    prefix,
+                    decodes,
+                    ..
+                } if matches_prefix(prefix, data) => Some(decodes),
+                _ => None,
+            })
+            .peekable();
+
+        claiming.peek().is_some() && claiming.all(|decodes| decodes(data).is_err())
     }
 
     /// Whether any route checks pre-checkout queries.
