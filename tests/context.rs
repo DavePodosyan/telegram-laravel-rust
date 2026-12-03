@@ -156,7 +156,7 @@ async fn reply_sends_to_the_chat_with_options(app: Application) {
 
 #[laravel::test(app = app)]
 async fn reply_supports_markdown_keyboards_and_no_preview(app: Application) {
-    use telegram_laravel::api::types::{InlineKeyboardButton, InlineKeyboardMarkup, ReplyMarkup};
+    use telegram_laravel::api::types::{InlineKeyboardButton, InlineKeyboardMarkup};
 
     let (ctx, telegram) = context(&app, message(json!({"text": "hi"})));
     let keyboard = InlineKeyboardMarkup::builder()
@@ -167,7 +167,7 @@ async fn reply_supports_markdown_keyboards_and_no_preview(app: Application) {
 
     ctx.reply("*x*")
         .markdown()
-        .keyboard(ReplyMarkup::InlineKeyboardMarkup(keyboard))
+        .keyboard(keyboard)
         .no_preview()
         .await
         .unwrap();

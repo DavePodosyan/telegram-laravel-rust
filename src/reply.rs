@@ -4,12 +4,43 @@ use std::pin::Pin;
 use frankenstein::AsyncTelegramApi;
 use frankenstein::ParseMode;
 use frankenstein::methods::{AnswerCallbackQueryParams, SendMessageParams};
-use frankenstein::types::{LinkPreviewOptions, Message, ReplyMarkup};
+use frankenstein::types::{
+    ForceReply, InlineKeyboardMarkup, LinkPreviewOptions, Message, ReplyKeyboardMarkup, ReplyKeyboardRemove,
+    ReplyMarkup,
+};
 use frankenstein::updates::UpdateContent;
 
 use crate::context::Context;
 
 type BoxFuture<T> = Pin<Box<dyn Future<Output = laravel::Result<T>> + Send>>;
+
+/// Any keyboard frankenstein offers, so `.keyboard(...)` takes it without wrapping.
+pub trait IntoReplyMarkup {
+    fn into_reply_markup(self) -> ReplyMarkup;
+}
+
+impl IntoReplyMarkup for ReplyMarkup {
+    fn into_reply_markup(self) -> ReplyMarkup {
+        self
+    }
+}
+
+macro_rules! into_reply_markup {
+    ($($markup:ident),*) => {$(
+        impl IntoReplyMarkup for $markup {
+            fn into_reply_markup(self) -> ReplyMarkup {
+                ReplyMarkup::$markup(self)
+            }
+        }
+    )*};
+}
+
+into_reply_markup!(
+    InlineKeyboardMarkup,
+    ReplyKeyboardMarkup,
+    ReplyKeyboardRemove,
+    ForceReply
+);
 
 /// A `sendMessage` to the update's chat, sent when awaited.
 pub struct ReplyBuilder {
@@ -43,8 +74,8 @@ impl ReplyBuilder {
         self
     }
 
-    pub fn keyboard(mut self, markup: impl Into<ReplyMarkup>) -> Self {
-        self.keyboard = Some(markup.into());
+    pub fn keyboard(mut self, markup: impl IntoReplyMarkup) -> Self {
+        self.keyboard = Some(markup.into_reply_markup());
         self
     }
 

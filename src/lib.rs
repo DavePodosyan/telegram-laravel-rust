@@ -18,7 +18,7 @@ pub use client::Client;
 pub use config::{BotConfig, TelegramConfig};
 pub use context::Context;
 pub use provider::TelegramServiceProvider;
-pub use reply::{AnswerCallbackBuilder, ReplyBuilder};
+pub use reply::{AnswerCallbackBuilder, IntoReplyMarkup, ReplyBuilder};
 pub use router::{Bot, RoutesFn};
 pub use telegram::Telegram;
 pub use testing::SentCall;
