@@ -102,6 +102,19 @@ pub async fn deliver(ctx: Context) -> laravel::Result<()> {
 
 Telegram can deliver an update twice. [Duplicate-update protection](running.md#duplicate-updates) runs the paid route once for a payment, as long as the bot's processes share a cache store. A process that crashes after granting but before the update is marked handled can still run it again when Telegram resends it, so key what you grant on `telegram_payment_charge_id`, which is unique per payment, and skip a charge id you have already granted.
 
+A `paid` handler that fails, by returning an error or panicking, is reported like any failed handler and isn't run again: the update is marked handled, so Telegram's resend is skipped. The person has still paid, so recover by hand. Attach the charge id to the error so the report says which payment it was:
+
+```rust
+use laravel::prelude::*;
+
+let charge_id = &payment.telegram_payment_charge_id;
+grant(ctx.from()?.id, &order, charge_id)
+    .await
+    .with_context(|| format!("granting payment `{charge_id}` failed"))?;
+```
+
+Then, from the reported error and the charge id, either finish granting what was bought, skipping it if the grant did go through, or give the Stars back with `telegram.refund(user_id, &charge_id)`.
+
 ## Refunds
 
 Refund a payment with its charge id:
