@@ -8,7 +8,7 @@ license = "MIT"
 publish = false
 readme = "README.md"
 repository = ""
-include = ["src/**", "docs/*.md", "README.md", "Cargo.toml"]
+include = ["src/**", "docs/*.md", "README.md", "LICENSE", "Cargo.toml"]
 
 [dependencies]
 async-trait = "0.1"

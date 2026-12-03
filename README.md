@@ -68,3 +68,7 @@ The `demo/` application in this repository is a small working bot.
 ## Versioning
 
 laravel-rust is in beta. A new laravel-rust minor release (0.2) or a breaking frankenstein release means a new minor release of this crate. The crate requires laravel-rust `0.1.5` or newer in the 0.1 series, so applications on later 0.1 patches can install it. A weekly [compatibility workflow](.github/workflows/compat.yml) tests against the latest dependencies and against the minimum versions.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
