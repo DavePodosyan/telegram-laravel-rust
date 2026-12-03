@@ -81,7 +81,7 @@ impl Bot {
         self.add(Kind::Command(name.to_owned()), handler)
     }
 
-    /// Runs `handler` for a new message that isn't a command.
+    /// Runs `handler` for a new message that isn't a command, for this bot or any other.
     pub fn message<H, A>(&mut self, handler: H) -> &mut Route
     where
         H: Handler<A>,
@@ -162,7 +162,7 @@ impl Bot {
 
     /// The first route that matches, in registration order, then the fallback.
     ///
-    /// Without a `username`, commands addressed with `@` never match.
+    /// Without a `username`, commands addressed with `@` match no `command` route.
     pub(crate) fn find(&self, ctx: &Context, username: Option<&str>) -> Option<Match> {
         self.routes
             .iter()
@@ -193,7 +193,7 @@ impl Route {
             Kind::Message => {
                 ctx.message()?;
 
-                if Command::parse(ctx).is_some_and(|command| command.is_for(username)) {
+                if Command::parse(ctx).is_some() {
                     return None;
                 }
 
@@ -448,17 +448,40 @@ mod tests {
     }
 
     #[laravel::test(app = app)]
-    async fn messages_exclude_commands_for_this_bot(app: Application) {
+    async fn messages_exclude_every_command(app: Application) {
         let mut bot = Bot::new();
         bot.message(one);
 
-        for text in ["hello", "/start@other_bot", "", "hi /start"] {
+        for text in ["hello", "", "hi /start"] {
             assert!(matches(&bot, &context(&app, message(text))), "{text}");
         }
 
-        for text in ["/start", "/anything else", "/start@default_test_bot"] {
+        for text in [
+            "/start",
+            "/anything else",
+            "/start@default_test_bot",
+            "/start@other_bot",
+        ] {
             assert!(!matches(&bot, &context(&app, message(text))), "{text}");
         }
+    }
+
+    #[laravel::test(app = app)]
+    async fn commands_for_another_bot_reach_only_update_and_the_fallback(app: Application) {
+        let mut bot = Bot::new();
+        bot.command("start", start);
+        bot.message(one);
+        bot.fallback(two);
+
+        assert_eq!(
+            dispatch(&bot, context(&app, message("/start@other_bot"))).await,
+            ["two"]
+        );
+
+        let ctx = context(&app, message("/start@default_test_bot"));
+        let mut unknown = Bot::new();
+        unknown.message(one);
+        assert!(unknown.find(&ctx, None).is_none());
     }
 
     #[laravel::test(app = app)]

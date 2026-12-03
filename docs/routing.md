@@ -30,7 +30,7 @@ pub fn routes(bot: &mut Bot) {
 | Method | Matches |
 | --- | --- |
 | `bot.command("start", h)` | a new message whose text is `/start`, `/start args` or `/start@this_bot args` |
-| `bot.message(h)` | a new message that isn't a command |
+| `bot.message(h)` | a new message that isn't a command, for this bot or any other |
 | `bot.callback("cards:", h)` | a callback query whose data starts with `cards:` |
 | `bot.update(h)` | an update of any kind |
 | `bot.fallback(h)` | an update no other route matched |
@@ -43,8 +43,9 @@ Each method returns the `Route`, so you can chain `.when(...)` onto it.
 - A command is the first whitespace-delimited word of the message's text, starting with `/`. Pass the name without the slash. Command names are case-sensitive: `command("start")` matches `/start` but not `/Start` or `/started`.
 - Registering a command name that is empty, starts with `/`, or contains `@` or whitespace panics when the routes are built, with a hint. `command("/start")` and `command("start@my_bot")` are mistakes: pass `"start"`.
 - A caption is never a command. A photo captioned `/start` matches `message`, not `command`.
-- `/start@this_bot` matches when the name after `@` equals the bot's username, ignoring case. `/start@other_bot` matches no `command` route, and counts as a plain message for `message`.
-- Text that starts with `/` and isn't addressed to another bot is a command, so `bot.message(h)` doesn't see `/unknown`. Register a `fallback` to answer unknown commands.
+- `/start@this_bot` matches when the name after `@` equals the bot's username, ignoring case.
+- A command addressed to another bot, such as `/start@other_bot`, is ignored: it matches no `command` route and no `message` route. Only `update` routes and the fallback see it. The same goes for every addressed command while the bot's username is unknown.
+- Text that starts with `/` is always a command, so `bot.message(h)` doesn't see `/unknown`. Register a `fallback` to answer unknown commands.
 - `ctx.command_args()` is the text after the command word, trimmed. It is `None` when nothing follows, so `/start`, `/start   ` and `/start@this_bot` have no arguments, and `/start a b` has `a b`. The arguments may start on the next line.
 - A `callback` route matches when the query's data starts with the prefix, and `ctx.callback_data()` is the rest, which can be an empty string. A callback query without data never matches. An empty prefix, `callback("", h)`, matches every callback query that has data.
 - `update` and `fallback` match anything, including updates that have no sender or no chat, such as channel posts, anonymous poll answers or reaction counts. Middleware that runs before them, such as middleware registered at the top of the route file, should tolerate that instead of failing with `ctx.from()?`:
@@ -102,6 +103,6 @@ Groups nest, and middleware runs outermost first, as [middleware](middleware.md)
 
 ## Commands addressed to a bot
 
-In a group chat, Telegram sends `/start@this_bot` when a user picks a command from the menu. The webhook compares the name after `@` with the bot's username, which is `TELEGRAM_USERNAME` when set, and otherwise one `getMe` call that is remembered. Only addressed commands need the username, so bots whose users never see `@` don't make the call. Without a known username, an addressed command matches no `command` route. Setting `TELEGRAM_USERNAME` avoids the extra request. See [sending](sending.md) for `telegram.username()`.
+In a group chat, Telegram sends `/start@this_bot` when a user picks a command from the menu. The webhook compares the name after `@` with the bot's username, which is `TELEGRAM_USERNAME` when set, and otherwise one `getMe` call that is remembered. Only addressed commands need the username, so bots whose users never see `@` don't make the call. Without a known username, an addressed command is treated as addressed to another bot: it matches no `command` or `message` route. Setting `TELEGRAM_USERNAME` avoids the extra request. See [sending](sending.md) for `telegram.username()`.
 
 See [testing](testing.md) to simulate updates and assert on what your routes send.
