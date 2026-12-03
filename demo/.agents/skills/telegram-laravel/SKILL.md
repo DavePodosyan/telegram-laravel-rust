@@ -1,0 +1,132 @@
+---
+name: telegram-laravel
+description: "Builds Telegram bots with the telegram-laravel package: routes, handlers, Context, conversations, menus and buttons, payments, files, sending, and testing with Telegram::fake. Use when adding or changing anything under the bot's routes or Telegram features."
+---
+
+# Building Telegram Bots with telegram-laravel
+
+## 1. Consult the Installed Docs
+
+The `telegram-laravel` crate bundles its Markdown documentation for the exact version this application depends on. Read the relevant guide before using or changing a package API, and never guess from other Telegram frameworks (teloxide, grammY, Nutgram). This skill only sketches the patterns; the docs have the rules and edge cases.
+
+Locate the docs directory:
+
+```sh
+.agents/skills/telegram-laravel/scripts/docs-path.sh
+```
+
+| Topic | Guide |
+| --- | --- |
+| Setup, `.env` variables, the webhook route, slow handlers | `installation.md` |
+| Commands, messages, callbacks, `when`, order, the command menu | `routing.md` |
+| Handler signatures, `Context`, replying, the raw Bot API | `handlers.md` |
+| Middleware, `ctx.set` / `ctx.get` | `middleware.md` |
+| Typed button data, keyboards, editing the tapped message | `buttons.md` |
+| Menus: one message whose screens change as the person taps | `menus.md` |
+| Conversations: multi-step exchanges, gates, interruptions | `conversations.md` |
+| Telegram Stars invoices, pre-checkout, delivery, refunds | `payments.md` |
+| Finding and downloading files people send | `files.md` |
+| The `Telegram` service outside handlers, errors, pacing | `sending.md` |
+| Polling, the webhook, console commands, flood limits, duplicate updates | `running.md` |
+| More than one bot | `multiple-bots.md` |
+| Simulated updates, the fake, assertions | `testing.md` |
+
+Laravel Rust itself (container, queues, cache, storage, config) is documented in the `laravel-rust` crate: use the `writing-laravel-rust-apps` skill for it.
+
+## 2. Where Things Live
+
+| Thing | Location |
+| --- | --- |
+| The provider | `src/app.rs`: `providers.add(TelegramServiceProvider::routes(routes::telegram::routes));` |
+| Routes and middleware registration | `src/routes/telegram.rs` (`pub fn routes(bot: &mut Bot)`) |
+| Handlers | `src/telegram/`, one module per domain (`src/telegram/shop.rs`, `src/telegram/settings.rs`) |
+| Conversations, menus, `CallbackData` and `Payload` types | In the module of the handlers that use them |
+| Telegram middleware | `src/telegram/middleware.rs` |
+| Code that sends outside an update (jobs, commands) | Where the framework puts it (`src/jobs/`, `src/console/`), using `Inject<Telegram>` |
+| Feature tests | `tests/`, by domain (`tests/telegram.rs`, or `tests/shop.rs` as it grows) |
+
+Start route files and handler modules with `use telegram_laravel::prelude::*;`. Every Bot API type and method is under `telegram_laravel::api` (frankenstein, re-exported).
+
+## 3. Core Patterns
+
+Check sibling handlers and the route file first, and follow what the bot already does.
+
+**Routes and handlers.** A handler takes `Context` first, then up to 8 `Inject<T>` services, and returns `laravel::Result<()>`. Routes are tried in registration order; the fallback is tried last.
+
+```rust
+pub fn routes(bot: &mut Bot) {
+    bot.middleware(remember_user);
+
+    bot.command("start", commands::start).description("Start the bot");
+    bot.message(cards::store).when(|ctx| ctx.text().is_some_and(is_card_number));
+    bot.fallback(commands::help).when(|ctx| ctx.message().is_some());
+}
+
+pub async fn start(ctx: Context) -> laravel::Result<()> {
+    ctx.reply(format!("Hi {}!", ctx.from()?.first_name)).await?;
+
+    Ok(())
+}
+```
+
+Keep handlers short: reply, then hand slow work to a queued job. A webhook request has 30 seconds, and Telegram resends an update that fails.
+
+**Buttons.** Put a typed value on a button instead of a hand-built string. Implement `CallbackData` with a short `CallbackData::PREFIX` (no `:`), build buttons with `Button::data`, route taps with `bot.callback_data::<T, _>(handler)`, and read the value with `ctx.data::<T>()?`. Edit the tapped message with `ctx.edit(text)`. Never change a `PREFIX`, rename a variant or reorder fields: old buttons stay in chats (`buttons.md`, "Changing a type").
+
+**Menus.** For a message whose text and buttons change in place (settings, pickers), implement `Menu::render` and `Menu::tap`, register it with `bot.menu::<M>()`, and open it with the ready-made `open::<M>` handler or `ctx.open(value)`. Its state is saved in the cache, so derive `Serialize` and `Deserialize`.
+
+**Conversations.** For "ask, wait for the answer, ask again", implement `Conversation::start` and `Conversation::handle`, each returning `Flow::Wait`, `Flow::End` or `Flow::Pass`. Register it with `bot.conversation::<C>()`, and begin it with the ready-made `start::<C>` handler or `ctx.start(value)`. Keep the step in a field, usually an enum. Commands and button routes interrupt a conversation unless it sets `Conversation::CAPTURES_EVERYTHING`.
+
+**Sending outside a handler.** Ask for the `Telegram` service with `Inject<Telegram>`. It dereferences to the `default` bot's client; `telegram.bot("admin")` picks another. Import `telegram_laravel::api::AsyncTelegramApi` to call Bot API methods.
+
+**Errors.** Check what Telegram meant with the `TelegramError` trait (in the prelude) instead of matching description strings: `is_blocked()`, `is_unreachable()`, `is_rate_limited()` and `retry_after()`, and the rest in `sending.md`.
+
+```rust
+match ctx.reply("Your order shipped").await {
+    Ok(_) => {}
+    Err(error) if error.is_unreachable() => tracing::info!("the chat can't be reached"),
+    Err(error) => return Err(error),
+}
+```
+
+**Payments.** Only Telegram Stars. Implement `Payload` for what is sold (with its own `Payload::PREFIX`), send it with `ctx.invoice(title, description, &payload, stars)`, check it with `bot.pre_checkout::<T, _>(check)` (return `Err(decline("Sold out"))` to refuse), and deliver it with `bot.paid::<T, _>(deliver)`. Grant only in the `paid` route, keyed on `ctx.payment()?.telegram_payment_charge_id` so a resent update can't grant twice. Register `/paysupport`.
+
+**Files.** `ctx.file()` finds the file in a message (the largest photo size), and `ctx.download(&file.id)` fetches its bytes, up to Telegram's 20 MB. Store them with the framework's storage.
+
+**Configuration.** The token and secrets come from `.env` (`TELEGRAM_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`; `TELEGRAM_<NAME>_*` for named bots). Handlers can't take `Section<T>` arguments; read app settings with `laravel::config().section::<T>()`.
+
+## 4. Testing
+
+Test the bot's behaviour, not the package: send the updates a person would and assert what the bot sent and stored. Don't test routing order, pacing or the webhook's status codes. See `testing.md`.
+
+```rust
+use telegram_laravel::testing::prelude::*;
+
+#[laravel::test]
+async fn start_greets_the_user(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/start").await;
+
+    telegram.assert_sent("sendMessage", |p| p["chat_id"] == 1001 && p["text"] == "Hi Test!");
+}
+```
+
+- Swap the fake in first, with `app.swap(Telegram::fake())`, and keep the handle.
+- `app.telegram()` builds an update: `.text("/start")`, `.tap(value)` for a typed button or menu action, `.callback("raw")`, `.pre_checkout(payload, stars)`, `.successful_payment(payload, stars)`, `.update(json!({ .. }))`. `.from(42)`, `.chat(-100)` and `.bot("admin")` change who and where.
+- Assert with `assert_sent(method, check)`, `assert_sent_times`, `assert_not_sent`, `assert_nothing_sent`, and `assert_approved` / `assert_declined` for payments. Methods are Bot API names: `sendMessage`, `editMessageText`.
+- Read saved state with `app.telegram().conversation::<C>().await` and `app.telegram().menu::<M>().await`.
+- Make Telegram fail with `telegram.fail("sendMessage", 403, "Forbidden: bot was blocked by the user")`, give a file's bytes with `telegram.file(id, bytes)`, and move time with `app.travel(61.minutes())`.
+- A handler error fails the test with its message; add `.allow_errors()` to assert on the failure instead. A tapped button gets an automatic `answerCallbackQuery`, which counts as a sent call.
+
+## 5. Operating
+
+| Task | Command |
+| --- | --- |
+| Run the bot by polling (no public URL needed) | `laravel telegram:run` |
+| Point Telegram at the webhook under `APP_URL` | `laravel telegram:webhook:set` |
+| Show or remove the webhook | `laravel telegram:webhook:info`, `laravel telegram:webhook:remove` |
+| Send the command menu from `.description(..)` | `laravel telegram:commands:sync` |
+| Update this skill after upgrading the crate | `laravel telegram:install --force` |
+
+A bot polls or uses the webhook, not both. Never print, log or commit a bot token or webhook secret: they live in `.env` only.
