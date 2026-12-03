@@ -95,11 +95,13 @@ impl Transport for HttpTransport {
             .map_err(|error| frankenstein::Error::HttpReqwest(error.without_url()))?;
         let status = response.status();
 
+        // Code 0 marks the error as the package's own: an HTTP 403 from the file server isn't
+        // Telegram refusing the bot, so it mustn't read as `is_unreachable()`.
         if !status.is_success() {
             return Err(frankenstein::Error::Api(ErrorResponse {
                 ok: false,
                 description: format!("Telegram couldn't serve the file (HTTP {}).", status.as_u16()),
-                error_code: status.as_u16().into(),
+                error_code: 0,
                 parameters: None,
             }));
         }
@@ -347,7 +349,9 @@ impl Client {
         let path = file.file_path.ok_or_else(|| {
             laravel::abort_with(
                 500,
-                format!("Telegram returned no download path for the file `{file_id}`."),
+                format!(
+                    "Telegram returned no download path for the file `{file_id}`. Its download link may have expired; download it again to get a new one."
+                ),
             )
         })?;
 
@@ -468,6 +472,7 @@ impl AsyncTelegramApi for Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::TelegramError;
 
     const TOKEN: &str = "123456:ABCdefGHIjklMNOpqrSTUvwxYZ0123456789";
 
@@ -534,15 +539,16 @@ mod tests {
 
     #[tokio::test]
     async fn download_refusals_carry_the_status_and_leave_out_the_token() {
-        let url = serve_once("HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;
+        let url = serve_once("HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;
 
         let error = transport_at(url).download("default", "photos/a.jpg").await.unwrap_err();
 
         let frankenstein::Error::Api(response) = &error else {
             panic!("expected an API error, got {error:?}");
         };
-        assert_eq!(response.error_code, 404);
-        assert_eq!(response.description, "Telegram couldn't serve the file (HTTP 404).");
+        assert_eq!(response.error_code, 0);
+        assert_eq!(response.description, "Telegram couldn't serve the file (HTTP 403).");
+        assert!(!error.is_unreachable());
         assert!(!error.to_string().contains(TOKEN), "{error}");
         assert!(!format!("{error:?}").contains(TOKEN), "{error:?}");
         assert!(!laravel::Error::from(error).to_string().contains(TOKEN));

@@ -111,6 +111,22 @@ async fn too_big_fails_before_fetching(app: Application) {
 }
 
 #[laravel::test(app = app)]
+async fn missing_download_path_says_to_download_again(app: Application) {
+    let (ctx, telegram) = context(&app, json!({"text": "hi"}));
+    telegram.respond(
+        "getFile",
+        json!({"file_id": "old", "file_unique_id": "u", "file_size": 5}),
+    );
+
+    let error = ctx.download("old").await.unwrap_err().to_string();
+
+    assert!(
+        error.contains("Telegram returned no download path for the file `old`. Its download link may have expired; download it again to get a new one."),
+        "{error}"
+    );
+}
+
+#[laravel::test(app = app)]
 async fn file_reads_every_other_kind(app: Application) {
     let media = json!({"file_id": "f", "file_unique_id": "u", "file_size": 9, "width": 1, "height": 1,
         "duration": 1, "length": 1, "performer": "p", "type": "regular", "is_animated": false, "is_video": false});

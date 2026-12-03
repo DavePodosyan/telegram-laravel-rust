@@ -29,7 +29,7 @@ storage::put(format!("uploads/{}", file.unique_id), bytes).await?;
 
 `ctx.download(file_id)` asks Telegram where the file is, then fetches it. It works anywhere with a `Client` too: `telegram.bot("default").download(file_id)`. The bytes land in memory, so write them to the framework's storage soon after.
 
-The download address contains the bot token, so it's never put in an error message or a log. A failed download reads like any other Telegram error.
+The download address contains the bot token, so it's never put in an error message or a log. A failed download reads like any other Telegram error. When the file server itself refuses, the error says `Telegram couldn't serve the file (HTTP N).` with the server's status; it carries code 0, as the package's own errors do, so a `403` there doesn't make `is_unreachable()` true. When Telegram returns no download path, the file's link may have expired: download it again.
 
 ## The 20 MB limit
 

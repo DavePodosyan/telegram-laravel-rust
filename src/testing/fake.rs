@@ -452,7 +452,7 @@ impl FakeState {
         file_path
             .strip_prefix(FILE_PATH_PREFIX)
             .and_then(|id| self.files.lock().unwrap().get(id).cloned())
-            .ok_or_else(|| refusal(404, "Telegram couldn't serve the file (HTTP 404)."))
+            .ok_or_else(|| refusal(0, "Telegram couldn't serve the file (HTTP 404)."))
     }
 
     fn result(&self, bot: &str, call: &Call) -> Result<Value, frankenstein::Error> {
