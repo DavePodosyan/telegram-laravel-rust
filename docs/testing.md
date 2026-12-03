@@ -21,7 +21,7 @@ async fn start_welcomes_the_user(app: Application) {
 
 `app.swap(Telegram::fake())` replaces the `Telegram` service with one that records every request instead of sending it, and returns it. Swap it in right after creating the application, before anything resolves `Telegram`. `Telegram::fake()` reads the registered bots from the application's configuration, so it only works inside a `#[laravel::test]`.
 
-The fake answers `true` for methods that return a boolean, such as `answerCallbackQuery` and `sendChatAction`, and returns a message with the next `message_id` for the send and edit methods. Internal calls the package makes for itself, such as the `getMe` behind `telegram.username()`, are not recorded.
+The fake answers `true` for methods that return a boolean, such as `answerCallbackQuery` and `sendChatAction`, and returns a message with the next `message_id` for the methods that return a message: `sendMessage` and the other send methods, the edit methods, `editMessageLiveLocation`, `stopMessageLiveLocation`, `sendGame` and `setGameScore`. The message has the request's `chat_id` and `text`. `copyMessage` returns `{ "message_id": n }` with the next id, `copyMessages` and `forwardMessages` return one of those per entry in `message_ids`, and `sendMediaGroup` returns one message per item in `media`. Internal calls the package makes for itself, such as the `getMe` behind `telegram.username()`, are not recorded.
 
 ## Simulating updates
 

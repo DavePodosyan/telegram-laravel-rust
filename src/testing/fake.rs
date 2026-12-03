@@ -143,6 +143,17 @@ const MESSAGE_METHODS: &[&str] = &[
     "editMessageCaption",
     "editMessageMedia",
     "editMessageReplyMarkup",
+    "editMessageLiveLocation",
+    "stopMessageLiveLocation",
+    "editMessageChecklist",
+    "sendRichMessage",
+    "sendLivePhoto",
+    "sendPaidMedia",
+    "sendChecklist",
+    "sendWidget",
+    "sendSharedWidget",
+    "sendGame",
+    "setGameScore",
 ];
 
 /// A request the fake received.
@@ -271,6 +282,26 @@ impl FakeState {
             return Ok(to_value(&self.message(&call.params)));
         }
 
+        match method {
+            "copyMessage" => return Ok(json!({ "message_id": self.next_message_id() })),
+            "copyMessages" | "forwardMessages" => {
+                let ids: Vec<_> = items(&call.params, "message_ids")
+                    .map(|_| json!({ "message_id": self.next_message_id() }))
+                    .collect();
+
+                return Ok(Value::Array(ids));
+            }
+            "sendMediaGroup" => {
+                let chat_id = json!({ "chat_id": call.params["chat_id"] });
+                let messages: Vec<_> = items(&call.params, "media")
+                    .map(|_| to_value(&self.message(&chat_id)))
+                    .collect();
+
+                return Ok(Value::Array(messages));
+            }
+            _ => {}
+        }
+
         Err(api_error(&format!(
             "The Telegram fake has no response for `{method}`. Call telegram.respond with `{method}` and the result JSON before this request."
         )))
@@ -292,6 +323,10 @@ impl FakeState {
             .maybe_text(params["text"].as_str().map(str::to_owned))
             .build()
     }
+}
+
+fn items<'a>(params: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
+    params[key].as_array().into_iter().flatten()
 }
 
 fn bot_info(bot: &str) -> BotFullInfo {

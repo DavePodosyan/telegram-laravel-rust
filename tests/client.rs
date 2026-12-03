@@ -263,3 +263,56 @@ async fn uploads_are_recorded_with_their_path(app: Application) {
 
     telegram.assert_sent("sendPhoto", |p| p["photo"] == json!({"path": "/no/such/dir/cat.jpg"}));
 }
+
+#[laravel::test(app = default_bot)]
+async fn copy_message_returns_a_new_message_id(app: Application) {
+    use telegram_laravel::api::methods::CopyMessageParams;
+
+    let telegram = app.swap(Telegram::fake());
+    let params = CopyMessageParams::builder()
+        .chat_id(42)
+        .from_chat_id(7)
+        .message_id(3)
+        .build();
+
+    let copied = telegram.copy_message(&params).await.unwrap();
+
+    assert_eq!(copied.result.message_id, 1);
+}
+
+#[laravel::test(app = default_bot)]
+async fn media_groups_return_one_message_per_item(app: Application) {
+    use telegram_laravel::api::input_media::{InputMediaPhoto, MediaGroupInputMedia};
+    use telegram_laravel::api::methods::SendMediaGroupParams;
+
+    let telegram = app.swap(Telegram::fake());
+    let photo = |url: &str| MediaGroupInputMedia::Photo(InputMediaPhoto::builder().media(url.to_owned()).build());
+    let params = SendMediaGroupParams::builder()
+        .chat_id(42)
+        .media(vec![
+            photo("https://example.com/a.jpg"),
+            photo("https://example.com/b.jpg"),
+        ])
+        .build();
+
+    let messages = telegram.send_media_group(&params).await.unwrap().result;
+
+    assert_eq!(messages.len(), 2);
+    assert_eq!((messages[0].chat.id, messages[1].message_id), (42, 2));
+}
+
+#[laravel::test(app = default_bot)]
+async fn live_location_edits_return_a_message(app: Application) {
+    use telegram_laravel::api::methods::StopMessageLiveLocationParams;
+    use telegram_laravel::api::response::MessageOrBool;
+
+    let telegram = app.swap(Telegram::fake());
+    let params = StopMessageLiveLocationParams::builder()
+        .chat_id(42)
+        .message_id(1)
+        .build();
+
+    let stopped = telegram.stop_message_live_location(&params).await.unwrap().result;
+
+    assert!(matches!(stopped, MessageOrBool::Message(_)));
+}
