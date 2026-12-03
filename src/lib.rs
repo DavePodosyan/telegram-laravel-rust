@@ -5,10 +5,16 @@
 
 pub use frankenstein as api;
 
+mod client;
 mod config;
 mod provider;
 mod router;
+mod telegram;
+mod testing;
 
+pub use client::Client;
 pub use config::{BotConfig, TelegramConfig};
 pub use provider::TelegramServiceProvider;
 pub use router::{Bot, RoutesFn};
+pub use telegram::Telegram;
+pub use testing::SentCall;

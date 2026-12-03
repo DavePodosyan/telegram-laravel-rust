@@ -1,9 +1,11 @@
 use laravel::config::{Config, Env};
 use laravel::container::Container;
+use laravel::container::Registrar;
 use laravel::foundation::ServiceProvider;
 
 use crate::config::{BotConfig, TelegramConfig, env_prefix};
 use crate::router::RoutesFn;
+use crate::telegram::Telegram;
 
 const TESTING_WEBHOOK_SECRET: &str = "telegram-laravel-testing-secret";
 
@@ -54,6 +56,10 @@ impl ServiceProvider for TelegramServiceProvider {
             .collect();
 
         config.set(TelegramConfig { bots });
+    }
+
+    fn register(&self, app: &mut Registrar) {
+        app.singleton(async |app| Ok(Telegram::from_config(app.config().section::<TelegramConfig>())));
     }
 
     async fn boot(&self, _app: &Container) -> laravel::Result<()> {
