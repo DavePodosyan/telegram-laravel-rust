@@ -1,0 +1,269 @@
+use std::future::{Future, IntoFuture};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use laravel::Application;
+use laravel::testing::{MakesHttpRequests, TestResponse};
+use serde_json::{Value, json};
+
+use crate::config::TelegramConfig;
+
+const SECRET_HEADER: &str = "x-telegram-bot-api-secret-token";
+const ERROR_HEADER: &str = "x-telegram-laravel-error";
+const ALLOW_ERRORS_HEADER: &str = "x-telegram-laravel-allow-errors";
+
+/// A fixed, non-zero date: Telegram treats a message dated `0` as inaccessible.
+const DATE: u64 = 1_700_000_000;
+const BOT_USER_ID: u64 = 999;
+
+static NEXT_UPDATE_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Simulates Telegram updates in feature tests.
+pub trait TelegramTestExt {
+    /// Starts a fake update for the `default` bot, from user `1001` named "Test" in their private chat.
+    ///
+    /// Finish it with [`text`](UpdateBuilder::text), [`callback`](UpdateBuilder::callback) or
+    /// [`update`](UpdateBuilder::update), then `.await` it.
+    fn telegram(&self) -> UpdateBuilder<'_>;
+}
+
+impl TelegramTestExt for Application {
+    fn telegram(&self) -> UpdateBuilder<'_> {
+        UpdateBuilder {
+            app: self,
+            bot: "default".to_owned(),
+            from: 1001,
+            chat: None,
+            allow_errors: false,
+            kind: Kind::Raw(json!({})),
+        }
+    }
+}
+
+enum Kind {
+    Text(String),
+    Callback(String),
+    Raw(Value),
+}
+
+/// A fake update posted to a bot's webhook when awaited.
+///
+/// Awaiting returns the webhook's [`TestResponse`]. If the handler failed, it panics with the
+/// error and the update, unless [`allow_errors`](Self::allow_errors) was called.
+#[must_use = "an UpdateBuilder does nothing until it is awaited"]
+pub struct UpdateBuilder<'a> {
+    app: &'a Application,
+    bot: String,
+    from: u64,
+    chat: Option<i64>,
+    allow_errors: bool,
+    kind: Kind,
+}
+
+impl UpdateBuilder<'_> {
+    /// Sends the update to this bot instead of `default`.
+    pub fn bot(mut self, name: &str) -> Self {
+        self.bot = name.to_owned();
+        self
+    }
+
+    /// Sends a text message. A text starting with `/` carries a `bot_command` entity.
+    pub fn text(mut self, text: &str) -> Self {
+        self.kind = Kind::Text(text.to_owned());
+        self
+    }
+
+    /// Sends a button press with this callback data, on a message from the bot.
+    pub fn callback(mut self, data: &str) -> Self {
+        self.kind = Kind::Callback(data.to_owned());
+        self
+    }
+
+    /// Sends this update as is. An `update_id` is added when it has none.
+    pub fn update(mut self, update: Value) -> Self {
+        self.kind = Kind::Raw(update);
+        self
+    }
+
+    /// Sets the sender's user id. The default is `1001`.
+    pub fn from(mut self, user_id: u64) -> Self {
+        self.from = user_id;
+        self
+    }
+
+    /// Sets the chat id. The default is the sender's id.
+    pub fn chat(mut self, chat_id: i64) -> Self {
+        self.chat = Some(chat_id);
+        self
+    }
+
+    /// Returns the response even when the handler failed, as it would in production.
+    pub fn allow_errors(mut self) -> Self {
+        self.allow_errors = true;
+        self
+    }
+}
+
+fn build(kind: &Kind, from: u64, chat: Option<i64>) -> Value {
+    let user = json!({"id": from, "is_bot": false, "first_name": "Test"});
+    let chat_id = chat.unwrap_or(from as i64);
+    let chat = json!({"id": chat_id, "type": "private", "first_name": "Test"});
+
+    let mut update = match kind {
+        Kind::Text(text) => json!({"message": {
+            "message_id": 1, "date": DATE, "chat": chat, "from": user, "text": text,
+        }}),
+        Kind::Callback(data) => json!({"callback_query": {
+            "id": "1",
+            "from": user,
+            "chat_instance": "1",
+            "data": data,
+            "message": {
+                "message_id": 1, "date": DATE, "chat": chat, "text": "",
+                "from": {"id": BOT_USER_ID, "is_bot": true, "first_name": "Bot"},
+            },
+        }}),
+        Kind::Raw(update) => update.clone(),
+    };
+
+    if let Kind::Text(text) = kind
+        && text.starts_with('/')
+    {
+        let command = text.split_whitespace().next().unwrap_or(text);
+
+        update["message"]["entities"] =
+            json!([{"type": "bot_command", "offset": 0, "length": command.encode_utf16().count()}]);
+    }
+
+    if let Some(object) = update.as_object_mut() {
+        object
+            .entry("update_id")
+            .or_insert_with(|| NEXT_UPDATE_ID.fetch_add(1, Ordering::Relaxed).into());
+    }
+
+    update
+}
+
+impl<'a> IntoFuture for UpdateBuilder<'a> {
+    type Output = TestResponse;
+    type IntoFuture = Pin<Box<dyn Future<Output = TestResponse> + Send + 'a>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let update = build(&self.kind, self.from, self.chat);
+        let config = self.app.config().section::<TelegramConfig>();
+
+        let Some(bot) = config.bot(&self.bot) else {
+            let registered = config
+                .bots
+                .iter()
+                .map(|bot| bot.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+
+            panic!(
+                "The Telegram bot `{}` isn't registered. Registered bots: {registered}.",
+                self.bot
+            );
+        };
+
+        let mut request = self.app.post(format!("/api/telegram/{}/webhook", self.bot));
+
+        if let Some(secret) = bot.webhook_secret() {
+            request = request.header(SECRET_HEADER, secret);
+        }
+
+        if self.allow_errors {
+            request = request.header(ALLOW_ERRORS_HEADER, "1");
+        }
+
+        let request = request.json(&update);
+        let allow_errors = self.allow_errors;
+
+        Box::pin(async move {
+            let response = request.await;
+
+            if !allow_errors && response.header(ERROR_HEADER).is_some() {
+                panic!(
+                    "The Telegram handler failed: {}\n\nUpdate: {}",
+                    response.text(),
+                    serde_json::to_string_pretty(&update).unwrap_or_default()
+                );
+            }
+
+            response
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use frankenstein::types::MaybeInaccessibleMessage;
+    use frankenstein::updates::{Update, UpdateContent};
+
+    use super::*;
+
+    fn parse(kind: Kind) -> (Value, Update) {
+        let value = build(&kind, 1001, None);
+        let update = serde_json::from_value(value.clone()).expect("the update should deserialize");
+
+        (value, update)
+    }
+
+    #[test]
+    fn text_updates_deserialize_with_the_default_sender() {
+        let (_, update) = parse(Kind::Text("hello".into()));
+
+        let UpdateContent::Message(message) = update.content else {
+            panic!("expected a message");
+        };
+        let from = message.from.unwrap();
+        assert_eq!((from.id, from.first_name.as_str(), from.is_bot), (1001, "Test", false));
+        assert_eq!(message.chat.id, 1001);
+        assert_eq!(message.text.as_deref(), Some("hello"));
+        assert!(message.entities.is_none());
+    }
+
+    #[test]
+    fn commands_get_a_bot_command_entity_over_the_first_token() {
+        let (value, update) = parse(Kind::Text("/start@my_bot  some args".into()));
+
+        let entity = &value["message"]["entities"][0];
+        assert_eq!(entity["type"], "bot_command");
+        assert_eq!(entity["offset"], 0);
+        assert_eq!(entity["length"], 13);
+        assert!(matches!(update.content, UpdateContent::Message(_)));
+    }
+
+    #[test]
+    fn command_length_counts_utf16_units() {
+        let (value, _) = parse(Kind::Text("/caf\u{e9}\u{1f600} x".into()));
+
+        assert_eq!(value["message"]["entities"][0]["length"], 7);
+    }
+
+    #[test]
+    fn callback_updates_deserialize_with_a_bot_message_in_the_chat() {
+        let value = build(&Kind::Callback("vote:yes".into()), 5, Some(77));
+        let update: Update = serde_json::from_value(value).expect("the update should deserialize");
+
+        let UpdateContent::CallbackQuery(query) = update.content else {
+            panic!("expected a callback query");
+        };
+        assert_eq!(query.from.id, 5);
+        assert_eq!(query.data.as_deref(), Some("vote:yes"));
+        let Some(MaybeInaccessibleMessage::Message(message)) = query.message else {
+            panic!("expected an accessible message");
+        };
+        assert_eq!(message.chat.id, 77);
+        assert!(message.from.unwrap().is_bot);
+    }
+
+    #[test]
+    fn update_ids_increase_and_raw_ids_are_kept() {
+        let first = build(&Kind::Raw(json!({"x": 1})), 1, None);
+        let second = build(&Kind::Raw(json!({"x": 1})), 1, None);
+
+        assert!(second["update_id"].as_u64() > first["update_id"].as_u64());
+        assert_eq!(build(&Kind::Raw(json!({"update_id": 99})), 1, None)["update_id"], 99);
+    }
+}

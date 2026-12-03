@@ -1,6 +1,17 @@
 pub(crate) mod fake;
+mod updates;
 
 pub use fake::SentCall;
+pub use updates::{TelegramTestExt, UpdateBuilder};
+
+/// What a feature test needs from this package: `use telegram_laravel::testing::prelude::*;`.
+pub mod prelude {
+    pub use laravel::testing::prelude::*;
+    pub use serde_json::json;
+
+    pub use super::{SentCall, TelegramTestExt};
+    pub use crate::Telegram;
+}
 
 use crate::{Client, Context};
 
