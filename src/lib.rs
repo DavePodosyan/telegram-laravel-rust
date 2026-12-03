@@ -7,14 +7,18 @@ pub use frankenstein as api;
 
 mod client;
 mod config;
+mod context;
 mod provider;
+mod reply;
 mod router;
 mod telegram;
-mod testing;
+pub mod testing;
 
 pub use client::Client;
 pub use config::{BotConfig, TelegramConfig};
+pub use context::Context;
 pub use provider::TelegramServiceProvider;
+pub use reply::{AnswerCallbackBuilder, ReplyBuilder};
 pub use router::{Bot, RoutesFn};
 pub use telegram::Telegram;
 pub use testing::SentCall;

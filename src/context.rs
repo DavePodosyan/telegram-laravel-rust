@@ -1,0 +1,171 @@
+use std::any::{Any, TypeId, type_name};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use frankenstein::types::{MaybeInaccessibleMessage, Message, User};
+use frankenstein::updates::{Update, UpdateContent};
+
+use crate::client::Client;
+use crate::reply::{AnswerCallbackBuilder, ReplyBuilder};
+
+type Values = Mutex<HashMap<TypeId, Box<dyn Any + Send + Sync>>>;
+
+/// One incoming update, the bot that received it, and typed values shared between middleware and handlers.
+#[derive(Clone)]
+pub struct Context(Arc<ContextInner>);
+
+struct ContextInner {
+    bot: String,
+    client: Client,
+    update: Update,
+    command_args: Option<String>,
+    callback_data: Option<String>,
+    values: Arc<Values>,
+}
+
+impl Context {
+    pub(crate) fn new(bot: String, client: Client, update: Update) -> Self {
+        Self(Arc::new(ContextInner {
+            bot,
+            client,
+            update,
+            command_args: None,
+            callback_data: None,
+            values: Arc::default(),
+        }))
+    }
+
+    /// The same update and values, with what the router matched attached.
+    pub(crate) fn with_match(&self, command_args: Option<String>, callback_data: Option<String>) -> Self {
+        Self(Arc::new(ContextInner {
+            bot: self.0.bot.clone(),
+            client: self.0.client.clone(),
+            update: self.0.update.clone(),
+            command_args,
+            callback_data,
+            values: self.0.values.clone(),
+        }))
+    }
+
+    pub fn update(&self) -> &Update {
+        &self.0.update
+    }
+
+    pub fn message(&self) -> Option<&Message> {
+        match &self.0.update.content {
+            UpdateContent::Message(message) => Some(message),
+            _ => None,
+        }
+    }
+
+    /// The message's text, or its caption when it has none.
+    pub fn text(&self) -> Option<&str> {
+        let message = self.message()?;
+
+        message.text.as_deref().or(message.caption.as_deref())
+    }
+
+    pub fn command_args(&self) -> Option<&str> {
+        self.0.command_args.as_deref()
+    }
+
+    pub fn callback_data(&self) -> Option<&str> {
+        self.0.callback_data.as_deref()
+    }
+
+    /// The sender of a message or callback query.
+    pub fn from(&self) -> laravel::Result<&User> {
+        match &self.0.update.content {
+            UpdateContent::Message(message)
+            | UpdateContent::EditedMessage(message)
+            | UpdateContent::ChannelPost(message)
+            | UpdateContent::EditedChannelPost(message)
+            | UpdateContent::BusinessMessage(message)
+            | UpdateContent::EditedBusinessMessage(message)
+            | UpdateContent::GuestMessage(message) => message.from.as_deref(),
+            UpdateContent::CallbackQuery(query) => Some(&query.from),
+            _ => None,
+        }
+        .ok_or_else(|| self.missing("has no sender", "ctx.from()"))
+    }
+
+    /// The chat of a message, or of the message a callback query's button belongs to.
+    pub fn chat_id(&self) -> laravel::Result<i64> {
+        match &self.0.update.content {
+            UpdateContent::Message(message)
+            | UpdateContent::EditedMessage(message)
+            | UpdateContent::ChannelPost(message)
+            | UpdateContent::EditedChannelPost(message)
+            | UpdateContent::BusinessMessage(message)
+            | UpdateContent::EditedBusinessMessage(message)
+            | UpdateContent::GuestMessage(message) => Some(message.chat.id),
+            UpdateContent::CallbackQuery(query) => query.message.as_ref().map(|message| match message {
+                MaybeInaccessibleMessage::Message(message) => message.chat.id,
+                MaybeInaccessibleMessage::InaccessibleMessage(message) => message.chat.id,
+            }),
+            _ => None,
+        }
+        .ok_or_else(|| self.missing("has no chat", "ctx.chat_id()"))
+    }
+
+    /// The name of the bot that received this update.
+    pub fn bot_name(&self) -> &str {
+        &self.0.bot
+    }
+
+    /// The Bot API client for the bot that received this update.
+    pub fn api(&self) -> &Client {
+        &self.0.client
+    }
+
+    /// Stores a value for later middleware and handlers, replacing any earlier value of the same type.
+    pub fn set<T: Clone + Send + Sync + 'static>(&self, value: T) {
+        self.0.values.lock().unwrap().insert(TypeId::of::<T>(), Box::new(value));
+    }
+
+    pub fn get<T: Clone + Send + Sync + 'static>(&self) -> laravel::Result<T> {
+        let values = self.0.values.lock().unwrap();
+
+        values
+            .get(&TypeId::of::<T>())
+            .and_then(|value| value.downcast_ref::<T>())
+            .cloned()
+            .ok_or_else(|| {
+                laravel::abort_with(
+                    500,
+                    format!(
+                        "No `{}` was set on this Telegram context. Set it in a middleware with ctx.set(value).",
+                        type_name::<T>(),
+                    ),
+                )
+            })
+    }
+
+    /// Replies in the update's chat.
+    pub fn reply(&self, text: impl Into<String>) -> ReplyBuilder {
+        ReplyBuilder::new(self.clone(), text.into())
+    }
+
+    /// Answers the update's callback query, which stops the button's loading spinner.
+    pub fn answer_callback(&self) -> AnswerCallbackBuilder {
+        AnswerCallbackBuilder::new(self.clone())
+    }
+
+    fn missing(&self, problem: &str, call: &str) -> laravel::Error {
+        laravel::abort_with(
+            500,
+            format!(
+                "This Telegram update (`{}`) {problem}. Check ctx.update() before calling {call}.",
+                self.kind(),
+            ),
+        )
+    }
+
+    /// The update's kind as Telegram names it, such as `edited_channel_post`.
+    fn kind(&self) -> String {
+        serde_json::to_value(&self.0.update.content)
+            .ok()
+            .and_then(|content| content.as_object()?.keys().next().cloned())
+            .unwrap_or_else(|| "unknown".to_owned())
+    }
+}

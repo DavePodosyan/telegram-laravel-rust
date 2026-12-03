@@ -1,0 +1,143 @@
+use std::future::IntoFuture;
+use std::pin::Pin;
+
+use frankenstein::AsyncTelegramApi;
+use frankenstein::ParseMode;
+use frankenstein::methods::{AnswerCallbackQueryParams, SendMessageParams};
+use frankenstein::types::{LinkPreviewOptions, Message, ReplyMarkup};
+use frankenstein::updates::UpdateContent;
+
+use crate::context::Context;
+
+type BoxFuture<T> = Pin<Box<dyn Future<Output = laravel::Result<T>> + Send>>;
+
+/// A `sendMessage` to the update's chat, sent when awaited.
+pub struct ReplyBuilder {
+    ctx: Context,
+    text: String,
+    parse_mode: Option<ParseMode>,
+    keyboard: Option<ReplyMarkup>,
+    silent: bool,
+    no_preview: bool,
+}
+
+impl ReplyBuilder {
+    pub(crate) fn new(ctx: Context, text: String) -> Self {
+        Self {
+            ctx,
+            text,
+            parse_mode: None,
+            keyboard: None,
+            silent: false,
+            no_preview: false,
+        }
+    }
+
+    pub fn html(mut self) -> Self {
+        self.parse_mode = Some(ParseMode::Html);
+        self
+    }
+
+    pub fn markdown(mut self) -> Self {
+        self.parse_mode = Some(ParseMode::MarkdownV2);
+        self
+    }
+
+    pub fn keyboard(mut self, markup: impl Into<ReplyMarkup>) -> Self {
+        self.keyboard = Some(markup.into());
+        self
+    }
+
+    /// Delivers the message without a notification sound.
+    pub fn silent(mut self) -> Self {
+        self.silent = true;
+        self
+    }
+
+    pub fn no_preview(mut self) -> Self {
+        self.no_preview = true;
+        self
+    }
+}
+
+impl IntoFuture for ReplyBuilder {
+    type Output = laravel::Result<Message>;
+    type IntoFuture = BoxFuture<Message>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(async move {
+            let params = SendMessageParams::builder()
+                .chat_id(self.ctx.chat_id()?)
+                .text(self.text)
+                .maybe_parse_mode(self.parse_mode)
+                .maybe_reply_markup(self.keyboard)
+                .maybe_disable_notification(self.silent.then_some(true))
+                .maybe_link_preview_options(self.no_preview.then_some(LinkPreviewOptions::DISABLED))
+                .build();
+            let response = self
+                .ctx
+                .api()
+                .send_message(&params)
+                .await
+                .map_err(|error| laravel::abort_with(500, error.to_string()))?;
+
+            Ok(response.result)
+        })
+    }
+}
+
+/// An `answerCallbackQuery` for the update's callback query, sent when awaited.
+pub struct AnswerCallbackBuilder {
+    ctx: Context,
+    text: Option<String>,
+    alert: bool,
+}
+
+impl AnswerCallbackBuilder {
+    pub(crate) fn new(ctx: Context) -> Self {
+        Self {
+            ctx,
+            text: None,
+            alert: false,
+        }
+    }
+
+    pub fn text(mut self, text: impl Into<String>) -> Self {
+        self.text = Some(text.into());
+        self
+    }
+
+    /// Shows the text in a dialog instead of a toast.
+    pub fn alert(mut self) -> Self {
+        self.alert = true;
+        self
+    }
+}
+
+impl IntoFuture for AnswerCallbackBuilder {
+    type Output = laravel::Result<()>;
+    type IntoFuture = BoxFuture<()>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(async move {
+            let UpdateContent::CallbackQuery(query) = &self.ctx.update().content else {
+                return Err(laravel::abort_with(
+                    500,
+                    "ctx.answer_callback() needs a callback query update. Check ctx.update() before calling it.",
+                ));
+            };
+            let params = AnswerCallbackQueryParams::builder()
+                .callback_query_id(query.id.clone())
+                .maybe_text(self.text)
+                .maybe_show_alert(self.alert.then_some(true))
+                .build();
+            self.ctx
+                .api()
+                .answer_callback_query(&params)
+                .await
+                .map_err(|error| laravel::abort_with(500, error.to_string()))?;
+
+            Ok(())
+        })
+    }
+}
