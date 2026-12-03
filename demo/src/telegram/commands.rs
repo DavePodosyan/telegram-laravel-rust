@@ -1,6 +1,5 @@
-use telegram_laravel::Context;
-use telegram_laravel::api::types::{InlineKeyboardButton, InlineKeyboardMarkup};
-use telegram_laravel::prelude::Inject;
+use serde::{Deserialize, Serialize};
+use telegram_laravel::prelude::*;
 
 use super::greeter::Greeter;
 use super::middleware::DemoUser;
@@ -48,20 +47,21 @@ pub async fn pong(ctx: Context) -> laravel::Result<()> {
 
 pub async fn help(ctx: Context) -> laravel::Result<()> {
     ctx.reply(
-        "Commands:\n/start - say hello\n/echo <text> - repeat the text\n/ping - show the ping button\n/survey - answer two questions\nOr just say hi.",
+        "Commands:\n/start - say hello\n/echo <text> - repeat the text\n/ping - show the ping button\n/settings - change your settings\n/survey - answer two questions\nOr just say hi.",
     )
     .await?;
 
     Ok(())
 }
 
-fn ping_button() -> InlineKeyboardMarkup {
-    InlineKeyboardMarkup::builder()
-        .inline_keyboard(vec![vec![
-            InlineKeyboardButton::builder()
-                .text("Ping")
-                .callback_data("demo:ping")
-                .build(),
-        ]])
-        .build()
+/// The Ping button's data, answered by [`pong`].
+#[derive(Serialize, Deserialize)]
+pub struct Ping;
+
+impl CallbackData for Ping {
+    const PREFIX: &'static str = "ping";
+}
+
+fn ping_button() -> Keyboard {
+    Keyboard::new().row([Button::data("Ping", Ping)])
 }

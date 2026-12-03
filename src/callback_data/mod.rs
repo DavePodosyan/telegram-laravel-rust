@@ -26,9 +26,16 @@
 //!
 //! # Keeping old buttons working
 //!
-//! Buttons stay in chats after the type changes. Data written by an older version still decodes
-//! when the only change is new fields at the end marked `#[serde(default)]`. Renaming, reordering,
-//! removing or inserting fields anywhere else makes old buttons fail to decode.
+//! Buttons stay in chats after the type changes. Field names are never written, so renaming a
+//! field, in Rust or with `#[serde(rename)]`, leaves old buttons working, and so does renaming the
+//! type. A new field at the end decodes from old data when it has `#[serde(default)]`; a new
+//! `Option` field at the end of a struct or of a variant with named fields decodes as `None`
+//! without it.
+//!
+//! These break old buttons: changing the prefix, renaming a variant, removing or reordering
+//! fields, adding a field anywhere else or without a default, and changing a field's type to one
+//! that can't read the old text. A broken button usually fails to decode, but reordered fields of
+//! the same type decode into each other without an error.
 //!
 //! # Unsupported serde attributes
 //!
@@ -160,7 +167,7 @@ pub fn decode<T: CallbackData>(data: &str) -> laravel::Result<T> {
         laravel::abort_with(
             500,
             format!(
-                "The callback data `{data}` doesn't decode as `{}`: {error}. Old buttons stop decoding when fields are renamed, reordered, or added anywhere but the end with #[serde(default)].",
+                "The callback data `{data}` doesn't decode as `{}`: {error}. Buttons made before the type changed stop decoding when a variant is renamed, or a field is removed, reordered or retyped; add new fields at the end with #[serde(default)].",
                 type_name::<T>(),
             ),
         )

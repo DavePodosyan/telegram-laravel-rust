@@ -27,8 +27,9 @@ pub(crate) struct Routers(pub HashMap<String, Arc<Bot>>);
 ///
 /// A failing handler still answers `200`, because Telegram resends every update it doesn't get a
 /// `2xx` for. Under the fake it answers `500` instead, so tests see the error. An update that
-/// waited too long for the same person's previous update, or whose conversation the cache store
-/// failed to load, answers `503`, so Telegram resends it.
+/// waited too long for an earlier update holding its conversation's or menu's lock, or whose
+/// conversation or menu the cache store failed to lock or load, answers `503`, so Telegram
+/// resends it. A callback query among those isn't answered until Telegram resends it.
 ///
 /// Any other callback query that nothing answered is answered without text, so its button's
 /// spinner stops whether a handler took it, failed, or none matched.
@@ -93,7 +94,7 @@ pub async fn webhook(
             tracing::warn!(
                 bot,
                 update_id,
-                "The person's previous Telegram update is still being handled; answering 503 so Telegram resends this one"
+                "An earlier Telegram update for the same conversation or menu is still being handled; answering 503 so Telegram resends this one"
             );
 
             unavailable(&telegram, &error)

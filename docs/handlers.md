@@ -63,11 +63,14 @@ pub async fn limit(ctx: Context) -> laravel::Result<()> {
 | `ctx.text()` | `Option<&str>`, the text, or else the caption, of a new message (`Update.message`). It is `None` for edited messages, channel posts and other updates |
 | `ctx.command_args()` | `Option<&str>`, the text after the command (`/start abc` gives `abc`) |
 | `ctx.callback_data()` | `Option<&str>`, the data after the matched prefix |
+| `ctx.data::<T>()` | `laravel::Result<T>`, the tapped button's [typed data](buttons.md) |
 | `ctx.from()` | `laravel::Result<&User>`, the user behind the update (see below) |
 | `ctx.chat_id()` | `laravel::Result<i64>`, the chat the update happened in (see below) |
 | `ctx.bot_name()` | `&str`, the bot that received the update, such as `"default"` |
 | `ctx.reply(text)` | a reply builder (below) |
 | `ctx.answer_callback()` | a builder for `answerCallbackQuery`, for the current callback query |
+| `ctx.edit(text)` | a builder that edits the message whose button was tapped. See [buttons](buttons.md#editing-the-tapped-message). |
+| `ctx.open(menu)` | sends a [menu](menus.md) and saves its state |
 | `ctx.api()` | this bot's full Bot API client |
 | `ctx.set(value)` | stores a typed value for later middleware and the handler |
 | `ctx.get::<T>()` | `laravel::Result<T>`, a value stored with `set` |
@@ -95,7 +98,7 @@ ctx.reply("<b>Card added</b>").html().keyboard(markup).silent().await?;
 | `.silent()` | sends without a notification sound |
 | `.no_preview()` | disables the link preview |
 
-`.keyboard(...)` takes an `InlineKeyboardMarkup`, `ReplyKeyboardMarkup`, `ReplyKeyboardRemove`, `ForceReply` or `ReplyMarkup` directly, without wrapping, through the `IntoReplyMarkup` trait:
+`.keyboard(...)` takes a [`Keyboard`](buttons.md#keyboards), the short way to build inline buttons, or an `InlineKeyboardMarkup`, `ReplyKeyboardMarkup`, `ReplyKeyboardRemove`, `ForceReply` or `ReplyMarkup` directly, without wrapping, through the `IntoReplyMarkup` trait:
 
 ```rust
 use telegram_laravel::api::types::{InlineKeyboardButton, InlineKeyboardMarkup};
@@ -115,7 +118,7 @@ ctx.reply("Your card").keyboard(markup).await?;
 ctx.answer_callback().text("Deleted").alert().await?;
 ```
 
-`.text(...)` shows a notification and `.alert()` shows it as an alert. Calling `answer_callback` for an update that isn't a callback query fails.
+`.text(...)` shows a notification and `.alert()` shows it as an alert. Calling `answer_callback` for an update that isn't a callback query fails. A callback query nothing answered is answered without text once the update has been handled, so the spinner always stops. See [buttons](buttons.md#stopping-the-spinner).
 
 ## Anything else
 

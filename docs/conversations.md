@@ -122,7 +122,7 @@ pub async fn checkout(ctx: Context) -> laravel::Result<()> {
 
 One person in one chat, and in one forum topic when the chat has topics. Two people in a group each have their own conversation. One person in two topics has two. Each bot keeps its own conversations.
 
-Only messages and button taps (callback queries) that have a sender and a chat take part. Every other update routes normally and never touches a conversation: edited messages, reactions, member changes such as a user blocking the bot, and channel posts.
+Only messages and button taps (callback queries) that have a sender and a chat take part, apart from taps on a [menu](menus.md), which go to the menu. Every other update routes normally and never touches a conversation: edited messages, reactions, member changes such as a user blocking the bot, and channel posts.
 
 While a conversation is active, that person's updates in that chat and topic go to its current step instead of the routes. There is one exception, below.
 
@@ -130,7 +130,7 @@ While a conversation is active, that person's updates in that chat and topic go 
 
 A conversation gives way to the bot's commands, as in most bot frameworks:
 
-- If the update matches a `command` or `callback` route, the conversation ends and the route runs. The conversation's `ended` hook runs first, with `Ended::Interrupted`.
+- If the update matches a `command`, `callback` or `callback_data` route, the conversation ends and the route runs. The conversation's `ended` hook runs first, with `Ended::Interrupted`.
 - `message`, `update` and fallback routes never interrupt. The conversation gets those updates, whether or not one of those routes matches.
 - A route marked `ends_conversation()` interrupts like a command does.
 
@@ -140,13 +140,15 @@ bot.message(commands::menu)
     .ends_conversation();
 ```
 
+Taps on a [menu](menus.md) never interrupt. They go to the menu, and the conversation neither sees them nor ends, even when it captures everything. See [menus and conversations](menus.md#menus-and-conversations).
+
 The conversation is ended and deleted before the interrupting route runs. If that route fails, the conversation stays ended. This is the one case where an error doesn't keep the saved state.
 
 After an interruption, middleware on the interrupting route sees `ctx.conversation_active()` as `false`. A gate on that route can start its own conversation there.
 
 ### Capturing everything
 
-A conversation that sets `CAPTURES_EVERYTHING` to `true` gets every update from the person, commands and buttons included. Nothing interrupts it. It handles `/cancel` itself, if it wants one.
+A conversation that sets `CAPTURES_EVERYTHING` to `true` gets every update from the person, commands and buttons included, though not taps on a [menu](menus.md). Nothing interrupts it. It handles `/cancel` itself, if it wants one.
 
 It can still let an update through. Returning `Flow::Pass` sends the update to the routes, and the conversation stays as it was. Passing isn't an interruption: `ended` doesn't run, even when the route is a command. This is how a questionnaire lets `/help` through and blocks `/signup`:
 
@@ -235,13 +237,14 @@ bot.command("start", commands::start);
 - An error anywhere in the update discards every recorded start and end. The saved state stays as it was before the update, so the person can answer again. Messages already sent stay sent.
 - Starting the conversation that is already handling the update, which has the same `NAME`, is an error with a hint.
 - `ctx.end_conversation()` on an update that can't have a conversation does nothing.
+- A [menu's](menus.md#menus-and-conversations) `tap` can call both, like a route. That's how a menu button asks for a value: it starts a conversation, which can open a fresh menu with `ctx.open(..)` when it ends.
 
 ## When a conversation ends
 
 | Reason | When |
 | --- | --- |
 | `Flow::End` | The step finished. `ended` doesn't run. |
-| `Ended::Interrupted` | A command, callback or `ends_conversation()` route took over. |
+| `Ended::Interrupted` | A command, callback, `callback_data` or `ends_conversation()` route took over. |
 | `Ended::Cancelled` | A handler called `ctx.end_conversation()`. |
 | `Ended::Replaced` | Another conversation started for the same person. |
 

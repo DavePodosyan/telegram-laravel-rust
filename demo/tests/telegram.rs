@@ -1,3 +1,5 @@
+use app::telegram::commands::Ping;
+use app::telegram::settings::{Lang, Settings, SettingsAction};
 use telegram_laravel::testing::prelude::*;
 
 #[laravel::test]
@@ -18,7 +20,7 @@ async fn start_offers_the_ping_button(app: Application) {
     app.telegram().text("/start").await;
 
     telegram.assert_sent("sendMessage", |p| {
-        p["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == "demo:ping"
+        p["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == "ping"
     });
 }
 
@@ -41,12 +43,29 @@ async fn echo_without_arguments_explains_its_usage(app: Application) {
 }
 
 #[laravel::test]
-async fn ping_button_answers_pong(app: Application) {
+async fn ping_button_is_typed(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/ping").await;
+    telegram.assert_sent("sendMessage", |p| {
+        p["text"] == "Ping?" && p["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == "ping"
+    });
+
+    app.telegram().tap(Ping).await;
+
+    telegram.assert_sent("answerCallbackQuery", |p| p["text"] == "pong");
+    telegram.assert_sent_times("answerCallbackQuery", 1);
+}
+
+#[laravel::test]
+async fn old_ping_buttons_are_still_answered(app: Application) {
     let telegram = app.swap(Telegram::fake());
 
     app.telegram().callback("demo:ping").await;
 
-    telegram.assert_sent("answerCallbackQuery", |p| p["text"] == "pong");
+    telegram.assert_sent("answerCallbackQuery", |p| p.get("text").is_none());
+    telegram.assert_sent_times("answerCallbackQuery", 1);
+    telegram.assert_not_sent("sendMessage");
 }
 
 #[laravel::test]
@@ -56,9 +75,9 @@ async fn unknown_text_lists_the_commands(app: Application) {
     app.telegram().text("what can you do?").await;
 
     telegram.assert_sent("sendMessage", |p| {
-        p["text"]
-            .as_str()
-            .is_some_and(|text| text.contains("/start") && text.contains("/echo") && text.contains("/ping"))
+        p["text"].as_str().is_some_and(|text| {
+            text.contains("/start") && text.contains("/echo") && text.contains("/ping") && text.contains("/settings")
+        })
     });
 }
 
@@ -156,4 +175,70 @@ async fn the_survey_expires_after_an_hour(app: Application) {
     app.telegram().text("hi").await;
 
     assert_eq!(last_text(&telegram), "Hello, Test!");
+}
+
+fn last_edit(telegram: &Telegram) -> String {
+    telegram
+        .sent("editMessageText")
+        .last()
+        .and_then(|call| call.params["text"].as_str().map(str::to_owned))
+        .expect("the menu was redrawn")
+}
+
+#[laravel::test]
+async fn settings_menu_switches_language(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/settings").await;
+    telegram.assert_sent("sendMessage", |p| {
+        p["text"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("Language: English"))
+    });
+
+    app.telegram().tap(SettingsAction::Languages).await;
+    assert_eq!(last_edit(&telegram), "Pick a language");
+
+    app.telegram().tap(SettingsAction::Pick(Lang::De)).await;
+    app.telegram().tap(SettingsAction::Back).await;
+
+    assert!(last_edit(&telegram).starts_with("Language: Deutsch"));
+    let settings = app.telegram().menu::<Settings>().await.expect("the menu is open");
+    assert_eq!(settings.lang, Lang::De);
+}
+
+#[laravel::test]
+async fn settings_menu_toggles_notifications(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/settings").await;
+    app.telegram().tap(SettingsAction::ToggleNotifications).await;
+
+    assert!(last_edit(&telegram).contains("Notifications: on"));
+    assert!(
+        app.telegram()
+            .menu::<Settings>()
+            .await
+            .expect("the menu is open")
+            .notifications
+    );
+
+    app.telegram().tap(SettingsAction::ToggleNotifications).await;
+
+    assert!(last_edit(&telegram).contains("Notifications: off"));
+}
+
+#[laravel::test]
+async fn settings_menu_closes(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/settings").await;
+    app.telegram().tap(SettingsAction::Done).await;
+
+    telegram.assert_sent("editMessageReplyMarkup", |p| {
+        p["reply_markup"]["inline_keyboard"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+    });
+    assert!(app.telegram().menu::<Settings>().await.is_none());
 }

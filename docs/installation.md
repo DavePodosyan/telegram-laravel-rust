@@ -63,7 +63,7 @@ The route lives in the `api` group, so it has no session or CSRF check. Telegram
 | `404` | No bot has that name. |
 | `403` | The secret header is missing or wrong, or the bot has no secret. |
 | `400` | The body isn't a JSON object with an integer `update_id`. |
-| `503` | An update waited more than 25 seconds for the same person's [conversation](conversations.md#one-update-at-a-time), or the cache store failed while taking that conversation's lock or loading it (logged at error level). Telegram sends it again. |
+| `503` | An update waited more than 25 seconds for the lock of the person's [conversation](conversations.md#one-update-at-a-time) or of the tapped [menu](menus.md#one-tap-at-a-time), or the cache store failed while taking that lock or loading the conversation or menu (logged at error level). A callback query answered `503` isn't answered, so its spinner keeps going until Telegram sends it again. |
 | `200` | Everything else: handled, unmatched, an update frankenstein can't read (such as a kind this version doesn't know, logged at debug level with the reason), and handler errors, including panics. |
 
 The checks run in that order, and the `503` comes last, when the update is handled. Telegram re-sends an update until it gets a `2xx`, so a failing or panicking handler still answers `200`. The error is logged at error level with the bot name and `update_id`, and passed to `laravel::report`, so nothing is dropped silently.
@@ -76,4 +76,4 @@ Laravel Rust gives each request 30 seconds by default and answers `503 Service U
 
 ## Several servers
 
-[Conversations](conversations.md) are kept in the app's cache, so an app that runs on more than one server needs a cache store they share, such as `CACHE_STORE=database` or `redis`. With the in-memory store, each server has its own conversations.
+[Conversations](conversations.md) and [menus](menus.md) are kept in the app's cache, so an app that runs on more than one server needs a cache store they share, such as `CACHE_STORE=database` or `redis`. With the in-memory store, each server has its own conversations and menus.

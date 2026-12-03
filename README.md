@@ -1,6 +1,6 @@
 # telegram-laravel
 
-Telegram bots for [Laravel Rust](https://crates.io/crates/laravel-rust), built on the [frankenstein](https://crates.io/crates/frankenstein) Bot API client. You declare routes and handlers, the crate adds the webhook, middleware, a `Telegram` service and a test fake. Every Bot API method is available through frankenstein, which is re-exported as `telegram_laravel::api`.
+Telegram bots for [Laravel Rust](https://crates.io/crates/laravel-rust), built on the [frankenstein](https://crates.io/crates/frankenstein) Bot API client. You declare routes and handlers, the crate adds the webhook, middleware, typed buttons, inline menus, conversations, a `Telegram` service and a test fake. Every Bot API method is available through frankenstein, which is re-exported as `telegram_laravel::api`.
 
 ## Quick start
 
@@ -55,6 +55,8 @@ The `demo/` application in this repository is a small working bot.
 - [Routing](docs/routing.md): commands, messages, callbacks and fallbacks
 - [Handlers](docs/handlers.md): the `Context`, replying and keyboards
 - [Middleware](docs/middleware.md): running code around handlers and sharing values
+- [Buttons](docs/buttons.md): typed button data, keyboards, editing the tapped message and the loading spinner
+- [Menus](docs/menus.md): messages whose text and buttons change in place as the person taps
 - [Conversations](docs/conversations.md): multi-step exchanges that wait for the person's answers
 - [Sending messages](docs/sending.md): the `Telegram` service outside handlers
 - [Multiple bots](docs/multiple-bots.md)

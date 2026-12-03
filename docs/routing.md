@@ -23,7 +23,7 @@ pub fn routes(bot: &mut Bot) {
 }
 ```
 
-`telegram_laravel::prelude` brings in `Bot`, `Context`, `Next`, `Telegram` and `Inject`.
+`telegram_laravel::prelude` brings in `Bot`, `Context`, `Next`, `Telegram` and `Inject`, along with the types for [buttons](buttons.md), [menus](menus.md) and [conversations](conversations.md).
 
 ## Routes
 
@@ -32,6 +32,7 @@ pub fn routes(bot: &mut Bot) {
 | `bot.command("start", h)` | a new message whose text is `/start`, `/start args` or `/start@this_bot args` |
 | `bot.message(h)` | a new message that isn't a command, for this bot or any other |
 | `bot.callback("cards:", h)` | a callback query whose data starts with `cards:` |
+| `bot.callback_data::<Vote, _>(h)` | a callback query whose data has `Vote`'s prefix and decodes as a `Vote`. See [buttons](buttons.md). |
 | `bot.update(h)` | an update of any kind |
 | `bot.fallback(h)` | an update no other route matched |
 
@@ -42,7 +43,7 @@ Each method returns the `Route`, so you can chain `.when(...)` onto it. `.ends_c
 | `.when(predicate)` | Narrows the route. See below. |
 | `.ends_conversation()` | When the route matches, it ends the person's [conversation](conversations.md) and runs, the way a command or callback route does. |
 
-A person in a conversation has their messages and button taps go to the conversation first. A matching `command` or `callback` route, or one marked `ends_conversation()`, ends the conversation and runs. A `message`, `update` or fallback route doesn't run for that update: the conversation answers it instead, unless it passes the update on with [`Flow::Pass`](conversations.md#capturing-everything). See [conversations](conversations.md).
+A person in a conversation has their messages and button taps go to the conversation first. A matching `command`, `callback` or `callback_data` route, or one marked `ends_conversation()`, ends the conversation and runs. A `message`, `update` or fallback route doesn't run for that update: the conversation answers it instead, unless it passes the update on with [`Flow::Pass`](conversations.md#capturing-everything). See [conversations](conversations.md).
 
 ## Matching rules
 
@@ -55,6 +56,7 @@ A person in a conversation has their messages and button taps go to the conversa
 - Text that starts with `/` is always a command, so `bot.message(h)` doesn't see `/unknown`. Register a `fallback` to answer unknown commands.
 - `ctx.command_args()` is the text after the command word, trimmed. It is `None` when nothing follows, so `/start`, `/start   ` and `/start@this_bot` have no arguments, and `/start a b` has `a b`. The arguments may start on the next line.
 - A `callback` route matches when the query's data starts with the prefix, and `ctx.callback_data()` is the rest, which can be an empty string. A callback query without data never matches. An empty prefix, `callback("", h)`, matches every callback query that has data.
+- A `callback_data` route matches data that is its type's `PREFIX` or starts with `PREFIX:`, and only when the data decodes. Data that doesn't decode, such as an old button from before the type changed, goes on to later routes and the fallback, with a debug log naming the type and the error. `ctx.callback_data()` is the text after `PREFIX:`, and `ctx.data::<T>()` the decoded value.
 - `update` and `fallback` match anything, including updates that have no sender or no chat, such as channel posts, anonymous poll answers or reaction counts. Middleware that runs before them, such as middleware registered at the top of the route file, should tolerate that instead of failing with `ctx.from()?`:
 
 ```rust
@@ -75,7 +77,9 @@ bot.fallback(commands::help).when(|ctx| ctx.message().is_some());
 
 ## Order
 
-Routes are tried in the order they're registered, and the first match runs. Only one route runs per update. The fallback is always tried last, wherever you register it, so a specific route registered after it still wins. When nothing matches and there's no fallback, the update is ignored. A bot has at most one fallback: registering a second one panics.
+Routes are tried in the order they're registered, and the first match runs. Only one route runs per update. The fallback is always tried last, wherever you register it, so a specific route registered after it still wins. When nothing matches and there's no fallback, the update is ignored, though a callback query still gets the [automatic answer](buttons.md#stopping-the-spinner) that stops its spinner. A bot has at most one fallback: registering a second one panics.
+
+Taps on a [menu](menus.md) come before all of this. A callback query whose data has a menu's prefix goes to that menu before any route is tried, so a catch-all registered earlier, such as `bot.update(h)` or `bot.callback("", h)`, can't take it. Typed `callback_data` routes are ordinary routes and keep their place in the order.
 
 ## Filtering with `when`
 

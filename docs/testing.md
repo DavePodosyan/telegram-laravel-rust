@@ -21,27 +21,29 @@ async fn start_welcomes_the_user(app: Application) {
 
 `app.swap(Telegram::fake())` replaces the `Telegram` service with one that records every request instead of sending it, and returns it. Swap it in right after creating the application, before anything resolves `Telegram`. `Telegram::fake()` reads the registered bots from the application's configuration, so it only works inside a `#[laravel::test]`.
 
-The fake answers `true` for methods that return a boolean, such as `answerCallbackQuery` and `sendChatAction`, and returns a message with the next `message_id` for the methods that return a message: `sendMessage` and the other send methods, the edit methods, `editMessageLiveLocation`, `stopMessageLiveLocation`, `sendGame` and `setGameScore`. The message has the request's `chat_id` and `text`. `copyMessage` returns `{ "message_id": n }` with the next id, `copyMessages` and `forwardMessages` return one of those per entry in `message_ids`, and `sendMediaGroup` returns one message per item in `media`. Internal calls the package makes for itself, such as the `getMe` behind `telegram.username()`, are not recorded.
+The fake answers `true` for methods that return a boolean, such as `answerCallbackQuery` and `sendChatAction`, and returns a message with the next `message_id` for the methods that return a message: `sendMessage` and the other send methods, the edit methods, `editMessageLiveLocation`, `stopMessageLiveLocation`, `sendGame` and `setGameScore`. The message has the request's `chat_id` and `text`. An edit keeps the edited message's `message_id`. `copyMessage` returns `{ "message_id": n }` with the next id, `copyMessages` and `forwardMessages` return one of those per entry in `message_ids`, and `sendMediaGroup` returns one message per item in `media`. Internal calls the package makes for itself, such as the `getMe` behind `telegram.username()`, are not recorded.
 
 ## Simulating updates
 
-`app.telegram()` starts a fake update. Finish it with `text`, `callback` or `update`, then `.await` it. The update goes through the real webhook route, with the bot's webhook secret, so middleware and routing run as in production. Awaiting returns the webhook's `TestResponse`.
+`app.telegram()` starts a fake update. Finish it with `text`, `callback`, `tap` or `update`, then `.await` it. The update goes through the real webhook route, with the bot's webhook secret, so middleware and routing run as in production. Awaiting returns the webhook's `TestResponse`.
 
 Awaiting panics, instead of sending anything, in three cases:
 
 - The fake isn't swapped in: `app.telegram() needs the fake. Swap it in first: let telegram = app.swap(Telegram::fake());`. Without the fake, handler errors would be silent `200`s and requests could reach Telegram.
-- None of `text`, `callback` or `update` was called.
+- None of `text`, `callback`, `tap` or `update` was called.
 - The JSON passed to `update` doesn't deserialize into `api::updates::Update`, such as a message without a `chat`. The panic shows the serde error and the update. Call `allow_errors()` to post it anyway and assert on the status, as Telegram would see it.
 
 | Method | Effect |
 | --- | --- |
 | `text("/start")` | A text message. Text starting with `/` carries a `bot_command` entity. |
-| `callback("vote:yes")` | A button press with this callback data, on a message from the bot. |
+| `callback("vote:yes")` | A button press with this raw callback data, on a message from the bot. |
+| `tap(value)` | Presses the button carrying this [typed value](buttons.md). See [buttons and menus](#buttons-and-menus). |
 | `update(json!({ ... }))` | Sends this update as is. An `update_id` is added when it has none. |
 | `from(42)` | The sender's user id. Defaults to `1001`. |
 | `chat(-100)` | The chat id. Defaults to the sender's id. A negative id is a group the sender writes in. |
 | `topic(5)` | Sends the message in this forum topic, which makes the chat a forum supergroup. |
 | `conversation::<C>()` | Reads the saved [conversation](conversations.md) instead of sending. |
+| `menu::<M>()` | Reads the saved state of a [menu](menus.md) instead of sending. |
 | `bot("admin")` | Sends to this bot instead of `default`. It must be registered. |
 | `allow_errors()` | Returns the response even when the handler failed. |
 
@@ -106,6 +108,47 @@ assert_eq!(signup.name, "Dav");
 
 The test reads `signup.name`, so that field must be `pub`, or the test must sit in the conversation's module.
 
+## Buttons and menus
+
+`tap(value)` presses the button that carries `value`, encoded as `Button::data` and menu actions encode it:
+
+```rust
+app.telegram().text("/settings").await;
+app.telegram().tap(SettingsAction::Languages).await;
+
+telegram.assert_sent("editMessageText", |p| p["text"] == "Pick a language");
+```
+
+The fake remembers each message it sent with its buttons, and keeps them current as edits change them and deletes remove the message. A tap lands on the latest message in the builder's chat with a button carrying exactly that data, preferring one in the builder's forum topic. When no message has that button, it lands on the latest message the fake sent in the topic, then in the chat, then on message `1`. `tap` panics when the value can't be encoded, with the reason.
+
+Only the fake's own answers change what it remembers. A message sent through a method whose result you set with `respond`, such as `respond("sendMessage", ..)`, isn't remembered, so `tap` can't find its buttons, and the same goes for edits and deletes answered through `respond` or `fail`.
+
+`app.telegram().menu::<M>().await` doesn't send anything. It returns the state of the latest `M` menu the fake sent in the builder's bot and chat that is still open, or `None` when there is none, because it was closed, deleted or expired. It only finds menus whose message the fake remembers, and it panics when the saved state no longer fits `M`. See [menus](menus.md#testing).
+
+```rust
+let settings = app.telegram().menu::<Settings>().await.expect("the menu is open");
+assert!(settings.lang == Lang::De);
+```
+
+Every callback query that nothing answered is [answered automatically](buttons.md#stopping-the-spinner) once it's handled, so the calls recorded after a `tap` or `callback` include an `answerCallbackQuery` without text. A test that presses a button and then asserts `assert_nothing_sent()`, or counts calls, sees it too:
+
+```rust
+app.telegram().callback("unknown").await;
+
+telegram.assert_sent_times("answerCallbackQuery", 1);
+```
+
+## Faking errors
+
+`fail` makes the fake answer a method with a Telegram error instead of a result, so you can test how the bot handles it:
+
+```rust
+telegram.fail("sendMessage", 403, "Forbidden: bot was blocked by the user");
+telegram.fail("editMessageText", 400, "Bad Request: message to edit not found");
+```
+
+The calls are still recorded. The failure lasts for the rest of the test, or until `respond` sets a result for the method. `telegram.fail(..)` applies to every bot. To fail one bot's calls, call it on that bot: `telegram.bot("admin").fail(..)`. A handler whose call fails returns the error as usual, which fails the test unless you call `allow_errors()`.
+
 ## Setting responses
 
 For methods the fake doesn't know, call `respond` with the `result` the Telegram API would return. Without it, the request fails with an error that says so:
@@ -122,7 +165,7 @@ async fn reports_the_member_count(app: Application) {
 }
 ```
 
-The response must deserialize into the type the method returns, so methods that return an object, such as `getChat`, need the full JSON object. Scalar methods like `getChatMemberCount` are the easiest to fake. `respond` replaces any earlier response for that method, and applies to every bot.
+The response must deserialize into the type the method returns, so methods that return an object, such as `getChat`, need the full JSON object. Scalar methods like `getChatMemberCount` are the easiest to fake. `respond` replaces any earlier response or failure for that method, and applies to every bot.
 
 ## Handler errors fail the test
 
