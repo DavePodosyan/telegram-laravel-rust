@@ -36,12 +36,13 @@ pub fn routes(bot: &mut Bot) {
 | `bot.update(h)` | an update of any kind |
 | `bot.fallback(h)` | an update no other route matched |
 
-Each method returns the `Route`, so you can chain `.when(...)` onto it. `.ends_conversation()` chains the same way:
+Each method returns the `Route`, so you can chain `.when(...)` onto it. `.ends_conversation()` and `.description(..)` chain the same way:
 
 | Route method | Effect |
 | --- | --- |
 | `.when(predicate)` | Narrows the route. See below. |
 | `.ends_conversation()` | When the route matches, it ends the person's [conversation](conversations.md) and runs, the way a command or callback route does. |
+| `.description("Start the bot")` | Lists a command in the bot's [command menu](#the-command-menu). |
 
 A person in a conversation has their messages and button taps go to the conversation first. A matching `command`, `callback` or `callback_data` route, or one marked `ends_conversation()`, ends the conversation and runs. A `message`, `update` or fallback route doesn't run for that update: the conversation answers it instead, unless it passes the update on with [`Flow::Pass`](conversations.md#capturing-everything). See [conversations](conversations.md).
 
@@ -117,6 +118,24 @@ bot.command("start", commands::start); // not behind admin_only
 ```
 
 Groups nest, and middleware runs outermost first, as [middleware](middleware.md) describes. Middleware runs only for updates that matched a route, including the fallback. The fallback is *tried* last but *captures* middleware where it is registered, like any route, so register it after the middleware it needs.
+
+## The command menu
+
+Telegram shows a bot's command menu when a person types `/`. Describe a command to list it there:
+
+```rust
+bot.command("start", commands::start).description("Start the bot");
+bot.command("cards", cards::index).description("Show your cards");
+bot.command("debug", admin::debug);
+```
+
+Then send the menu to Telegram:
+
+```shell
+laravel telegram:commands:sync
+```
+
+Commands without a description, such as `debug`, still work but stay out of the menu. The menu lists commands in the order they're registered. Calling `description` again on the same route replaces the text, and calling it on a route that isn't a command panics. Describe a command registered more than once, such as with different `when` conditions, on one of its routes only: the menu lists each name once, and `telegram:commands:sync` refuses a name described twice. See [running a bot](running.md#the-command-menu) for the command's flags and the checks it makes.
 
 ## Commands addressed to a bot
 

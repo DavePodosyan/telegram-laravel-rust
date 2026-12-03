@@ -1,5 +1,8 @@
+use app::telegram::burst::BurstMessage;
 use app::telegram::commands::Ping;
 use app::telegram::settings::{Lang, Settings, SettingsAction};
+use laravel::queue;
+use laravel::rate_limit::TooManyAttempts;
 use telegram_laravel::testing::prelude::*;
 
 #[laravel::test]
@@ -244,4 +247,61 @@ async fn settings_menu_closes(app: Application) {
             .is_some_and(Vec::is_empty)
     });
     assert!(app.telegram().menu::<Settings>().await.is_none());
+}
+
+#[laravel::test]
+async fn commands_have_descriptions(app: Application) {
+    app.swap(Telegram::fake());
+
+    let result = app.command("telegram:commands:sync --dry-run").await;
+
+    result.assert_successful();
+    for command in ["/ping - ", "/settings - ", "/survey - ", "/burst - "] {
+        result.assert_output_contains(command);
+    }
+}
+
+#[laravel::test]
+async fn burst_sends_forty_messages(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+    let queue = queue::fake();
+
+    app.telegram().text("/burst").await;
+
+    let first = queue.pushed::<BurstMessage>().remove(0);
+    let rest = first.chain();
+    let messages = std::iter::once(first.job().number).chain(
+        (0..rest.len())
+            .filter_map(|index| rest.get::<BurstMessage>(index))
+            .map(|job| job.number),
+    );
+    for number in messages {
+        app.job(BurstMessage { chat_id: 1001, number }).await.assert_succeeded();
+    }
+
+    let texts: Vec<_> = telegram
+        .sent("sendMessage")
+        .into_iter()
+        .filter(|call| call.params["chat_id"] == 1001)
+        .map(|call| call.params["text"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    let expected: Vec<_> = (1..=40).map(|number| format!("Message {number} of 40")).collect();
+    assert_eq!(texts, expected);
+}
+
+#[laravel::test]
+async fn burst_messages_are_released_at_the_flood_limit(app: Application) {
+    let telegram = app.swap(Telegram::fake().paced(&app));
+
+    for number in 1..=3 {
+        app.job(BurstMessage { chat_id: 1001, number }).await.assert_succeeded();
+    }
+    app.job(BurstMessage {
+        chat_id: 1001,
+        number: 4,
+    })
+    .await
+    .assert_failed_with::<TooManyAttempts>();
+
+    telegram.assert_sent_times("sendMessage", 3);
 }

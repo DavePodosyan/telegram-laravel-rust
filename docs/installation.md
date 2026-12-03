@@ -34,7 +34,7 @@ TELEGRAM_WEBHOOK_SECRET=a-long-random-string
 TELEGRAM_USERNAME=my_bot
 ```
 
-`TELEGRAM_USERNAME` is optional, and may be written with or without a leading `@`. A missing token does not stop the application from booting, so tests and local tooling run without one.
+`TELEGRAM_USERNAME` is optional, and may be written with or without a leading `@`. A missing token does not stop the application from booting, so tests and local tooling run without one. `TELEGRAM_MAX_WAIT` and `TELEGRAM_PACING` tune how calls are [paced](running.md#pacing) to Telegram's flood limits.
 
 Declare the bot's handlers in `src/routes/telegram.rs`:
 
@@ -48,13 +48,23 @@ pub fn routes(bot: &mut Bot) {
 
 To run more than one bot, see [multiple bots](multiple-bots.md).
 
+To try the bot without a public address, poll for its updates instead of setting a webhook:
+
+```shell
+laravel telegram:run
+```
+
+See [running a bot](running.md) for polling in production and for choosing between the two.
+
 ## Webhook
 
-Point Telegram at `POST /api/telegram/{bot}/webhook`, where `{bot}` is the name the bot was registered under (`default` for the bot registered with `TelegramServiceProvider::routes(..)` or as `bot("default", ..)`), and pass the same secret as `secret_token` to `setWebhook`:
+Telegram posts updates to `POST /api/telegram/{bot}/webhook`, where `{bot}` is the name the bot was registered under (`default` for the bot registered with `TelegramServiceProvider::routes(..)` or as `bot("default", ..)`). Set `APP_URL` to the application's public https address, then register the webhook:
 
-```text
-https://example.com/api/telegram/default/webhook
+```shell
+laravel telegram:webhook:set
 ```
+
+The command points Telegram at the route under `APP_URL`, such as `https://example.com/api/telegram/default/webhook`, and passes the bot's webhook secret. Pass `--url` to use another address. `telegram:webhook:info` shows what Telegram has. See [running a bot](running.md#setting-the-webhook).
 
 The route lives in the `api` group, so it has no session or CSRF check. Telegram sends the secret in the `X-Telegram-Bot-Api-Secret-Token` header, and the webhook compares it with `TELEGRAM_WEBHOOK_SECRET` (`TELEGRAM_ADMIN_WEBHOOK_SECRET` for `admin`). A bot without a secret rejects every request, so set one before going live.
 
@@ -72,7 +82,7 @@ In tests, with `Telegram::fake()`, a failing handler answers `500` with the erro
 
 ## Slow handlers
 
-Laravel Rust gives each request 30 seconds by default and answers `503 Service Unavailable` after that. Telegram treats a `503` like any other failure and sends the update again, so a slow handler can run twice. Keep handlers short: reply quickly and hand slow work to a queued job, as `docs/queues.md` in the `laravel-rust` crate describes. Queued update handling built into this package comes in a later milestone.
+Laravel Rust gives each request 30 seconds by default and answers `503 Service Unavailable` after that. Telegram treats a `503` like any other failure and sends the update again, so a slow handler can run twice. Keep handlers short: reply quickly and hand slow work to a queued job, as `docs/queues.md` in the `laravel-rust` crate describes. Waiting for Telegram's flood limits counts too, up to the bot's [wait budget](running.md#the-wait-budget). Queued update handling built into this package comes in a later milestone.
 
 ## Several servers
 

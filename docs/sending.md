@@ -62,6 +62,18 @@ match telegram.send_message(&params).await {
 
 Tokens never appear in errors, logs or `Debug` output.
 
+## Pacing
+
+Calls wait for Telegram's flood limits before they go out: 30 a second for the bot, 3 messages every 3 seconds to a private chat, and 20 a minute to a group or channel. A call that would wait longer than the bot's budget, 10 seconds unless `TELEGRAM_MAX_WAIT` says otherwise, returns a `429` `Error::Api` instead, with `parameters.retry_after` set to the seconds to wait. Telegram's own `429`s are retried when they fit the budget.
+
+A queued job that would rather go back on the queue than wait checks the limits first:
+
+```rust
+telegram.pace(chat_id).await??;
+```
+
+`pace` returns `TooManyAttempts` when the chat or the bot is at its limit, and `??` hands it to the queue, which releases the job until the limit allows it. See [running a bot](running.md#pacing) for what counts toward each limit, the budget, and the broadcast-job recipe.
+
 ## The bot's username
 
 `telegram.username().await?` returns the `TELEGRAM_USERNAME` value, or else asks Telegram once with `getMe` and remembers the answer.

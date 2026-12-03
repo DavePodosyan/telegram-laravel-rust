@@ -46,6 +46,7 @@ Awaiting panics, instead of sending anything, in three cases:
 | `menu::<M>()` | Reads the saved state of a [menu](menus.md) instead of sending. |
 | `bot("admin")` | Sends to this bot instead of `default`. It must be registered. |
 | `allow_errors()` | Returns the response even when the handler failed. |
+| `enqueue()` | Queues the update for [`telegram:run`](#polling) instead of posting it. |
 
 The sender is `{ id: 1001, first_name: "Test" }` unless you call `from`. The simulated chat is a private chat, unless you pass a negative id to `chat`, which makes it a group. To test a supergroup with other details, or a channel, send the whole update with `update`:
 
@@ -187,6 +188,67 @@ app.telegram().text("/boom").allow_errors().await.assert_ok();
 ```
 
 Other failures, such as a rejected secret, are returned as the response without panicking, so you can assert their status. A malformed update panics before it is posted, unless you call `allow_errors()`.
+
+## Polling
+
+To test the bot under [`telegram:run`](running.md#polling-with-telegramrun), queue updates with `enqueue()` instead of awaiting them, then run the command with `--once`. The fake answers `getUpdates` with the queued updates and forgets them once the offset confirms them, as Telegram does:
+
+```rust
+#[laravel::test]
+async fn polling_answers_ping(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+    app.telegram().text("/ping").enqueue().await;
+
+    app.command("telegram:run --once").await.assert_successful();
+
+    telegram.assert_sent("sendMessage", |p| p["text"] == "pong");
+}
+```
+
+`enqueue()` returns the update's `update_id`. Each fake numbers its queued updates from `1`, unless the JSON passed to `update` has its own. The fake reports no webhook to `getWebhookInfo`, so `telegram:run` starts. Call `respond("getWebhookInfo", json!({"url": "https://example.com/hook"}))` to test the refusal. Handler errors don't fail the test here, since the poller logs and reports them as in production.
+
+## Pacing
+
+The fake doesn't pace calls unless you ask it to. `Telegram::fake().paced(&app)` paces each bot's calls to Telegram's [flood limits](running.md#pacing) and retries Telegram's `429`s, as production does:
+
+```rust
+use std::time::Duration;
+
+#[laravel::test]
+async fn the_fourth_message_waits(app: Application) {
+    let telegram = app.swap(Telegram::fake().paced(&app));
+
+    app.telegram().text("/countdown").await;
+
+    telegram.assert_sent_times("sendMessage", 4);
+    telegram.assert_waited(Duration::from_secs(1));
+}
+```
+
+The paced fake freezes the test application's clock, which the limits read, so a test's calls all happen at the same instant however long they take to run. A wait doesn't sleep: it moves the clock forward by its length and is recorded. Time therefore stands still for the rest of the test, unless a wait or `app.travel(..)` moves it, and the fake keeps the `app` it was given for as long as it lives. Bots with `TELEGRAM_PACING=false` stay unpaced.
+
+| Method | Effect |
+| --- | --- |
+| `fail_with_retry_after(method, seconds, times)` | Makes the next `times` calls to `method` fail with Telegram's `429` and this `retry_after`. Later calls go through. Call it on `telegram.bot("admin")` to fail one bot's calls. |
+| `waits()` | Returns the waits so far, in order, for pacing and for `429` retries. |
+| `assert_waited(at_least)` | Passes when some wait was at least this long, and otherwise lists the waits. |
+
+```rust
+telegram.fail_with_retry_after("sendMessage", 5, 1);
+
+app.telegram().text("/start").await;
+
+telegram.assert_waited(Duration::from_secs(5));
+telegram.assert_sent_times("sendMessage", 2);
+```
+
+A queued job that calls [`pace`](running.md#broadcasting-from-a-job) can be run directly with `app.job(..)`. When the chat is at its limit, `pace` returns `TooManyAttempts`, which a worker turns into a release and `app.job` reports as the error:
+
+```rust
+app.job(SendAnnouncement { chat_id: 42, text: "Hi".into() })
+    .await
+    .assert_failed_with::<TooManyAttempts>();
+```
 
 ## Several bots
 

@@ -1,6 +1,6 @@
 # telegram-laravel
 
-Telegram bots for [Laravel Rust](https://crates.io/crates/laravel-rust), built on the [frankenstein](https://crates.io/crates/frankenstein) Bot API client. You declare routes and handlers, the crate adds the webhook, middleware, typed buttons, inline menus, conversations, a `Telegram` service and a test fake. Every Bot API method is available through frankenstein, which is re-exported as `telegram_laravel::api`.
+Telegram bots for [Laravel Rust](https://crates.io/crates/laravel-rust), built on the [frankenstein](https://crates.io/crates/frankenstein) Bot API client. You declare routes and handlers, the crate adds the webhook and long polling, middleware, typed buttons, inline menus, conversations, a `Telegram` service, pacing to Telegram's flood limits, console commands for the webhook and the command menu, and a test fake. Every Bot API method is available through frankenstein, which is re-exported as `telegram_laravel::api`.
 
 ## Quick start
 
@@ -39,13 +39,19 @@ TELEGRAM_WEBHOOK_SECRET=<a long random string>
 TELEGRAM_USERNAME=<your_bot>
 ```
 
-Telegram delivers updates to `POST /api/telegram/{bot}/webhook`, where `{bot}` is the name the bot was registered under: `default` for the bot registered with `routes(..)` or as `bot("default", ..)`. The `telegram:webhook:set` command and other console commands come in a later milestone, so register the webhook with one request for now. Export the token and secret into your shell first, for example with `set -a; source .env; set +a`, so neither is typed into the command or kept in shell history:
+Run the bot without a public address by polling for its updates:
 
 ```shell
-curl "https://api.telegram.org/bot$TELEGRAM_TOKEN/setWebhook" \
-  --data-urlencode "url=https://<your-domain>/api/telegram/default/webhook" \
-  --data-urlencode "secret_token=$TELEGRAM_WEBHOOK_SECRET"
+laravel telegram:run
 ```
+
+Or set the webhook. Telegram then posts updates to `/api/telegram/{bot}/webhook` under your public https `APP_URL`, where `{bot}` is the name the bot was registered under: `default` for the bot registered with `routes(..)` or as `bot("default", ..)`.
+
+```shell
+laravel telegram:webhook:set
+```
+
+Polling suits a bot on one server, in production too. The webhook suits a bot that runs on several servers. See [running a bot](docs/running.md).
 
 The `demo/` application in this repository is a small working bot.
 
@@ -58,7 +64,8 @@ The `demo/` application in this repository is a small working bot.
 - [Buttons](docs/buttons.md): typed button data, keyboards, editing the tapped message and the loading spinner
 - [Menus](docs/menus.md): messages whose text and buttons change in place as the person taps
 - [Conversations](docs/conversations.md): multi-step exchanges that wait for the person's answers
-- [Sending messages](docs/sending.md): the `Telegram` service outside handlers
+- [Sending messages](docs/sending.md): the `Telegram` service outside handlers and pacing
+- [Running a bot](docs/running.md): polling, the webhook and command menu commands, and flood limits
 - [Multiple bots](docs/multiple-bots.md)
 - [Testing](docs/testing.md): simulated updates and assertions
 
