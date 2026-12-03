@@ -1,12 +1,617 @@
-/// Collects the handlers of one bot.
-pub struct Bot {}
+use frankenstein::updates::UpdateContent;
 
-impl Bot {
-    #[expect(dead_code, reason = "the router builds bots in a later task")]
-    pub(crate) fn new() -> Self {
-        Self {}
-    }
+use crate::Context;
+use crate::handler::{ErasedHandler, ErasedMiddleware, Handler, Middleware, erase_handler, erase_middleware};
+
+/// Collects the handlers of one bot.
+pub struct Bot {
+    routes: Vec<Route>,
+    fallback: Option<Route>,
+    middleware: Vec<ErasedMiddleware>,
 }
 
 /// A function that declares a bot's handlers.
 pub type RoutesFn = fn(&mut Bot);
+
+type Predicate = Box<dyn Fn(&Context) -> bool + Send + Sync>;
+
+enum Kind {
+    Command(String),
+    Message,
+    Callback(String),
+    Update,
+}
+
+/// One registered handler, with the middleware stack it was registered under.
+pub struct Route {
+    kind: Kind,
+    handler: ErasedHandler,
+    middleware: Vec<ErasedMiddleware>,
+    filters: Vec<Predicate>,
+}
+
+/// What a route matched: the handler to run and what to attach to its [`Context`].
+#[cfg_attr(not(test), expect(dead_code, reason = "the webhook dispatches in a later task"))]
+pub(crate) struct Match {
+    pub handler: ErasedHandler,
+    pub middleware: Vec<ErasedMiddleware>,
+    pub command_args: Option<String>,
+    pub callback_data: Option<String>,
+}
+
+/// Middleware that isn't registered yet.
+#[must_use = "call .group(...) to scope this middleware, or drop it to apply it to every route registered after this line"]
+pub struct MiddlewareScope<'a> {
+    bot: &'a mut Bot,
+    middleware: Option<ErasedMiddleware>,
+}
+
+impl Bot {
+    #[cfg_attr(not(test), expect(dead_code, reason = "the provider builds bots in a later task"))]
+    pub(crate) fn new() -> Self {
+        Self {
+            routes: Vec::new(),
+            fallback: None,
+            middleware: Vec::new(),
+        }
+    }
+
+    /// Runs `handler` for a new message that starts with `/name`, such as `/name args` or `/name@this_bot`.
+    pub fn command<H, A>(&mut self, name: &str, handler: H) -> &mut Route
+    where
+        H: Handler<A>,
+    {
+        self.add(Kind::Command(name.to_owned()), handler)
+    }
+
+    /// Runs `handler` for a new message that isn't a command.
+    pub fn message<H, A>(&mut self, handler: H) -> &mut Route
+    where
+        H: Handler<A>,
+    {
+        self.add(Kind::Message, handler)
+    }
+
+    /// Runs `handler` for a callback query whose data starts with `prefix`.
+    pub fn callback<H, A>(&mut self, prefix: &str, handler: H) -> &mut Route
+    where
+        H: Handler<A>,
+    {
+        self.add(Kind::Callback(prefix.to_owned()), handler)
+    }
+
+    /// Runs `handler` for an update of any kind.
+    pub fn update<H, A>(&mut self, handler: H) -> &mut Route
+    where
+        H: Handler<A>,
+    {
+        self.add(Kind::Update, handler)
+    }
+
+    /// Runs `handler` for an update no other route matched, wherever this is registered.
+    pub fn fallback<H, A>(&mut self, handler: H) -> &mut Route
+    where
+        H: Handler<A>,
+    {
+        let route = self.route(Kind::Update, handler);
+
+        self.fallback.insert(route)
+    }
+
+    /// Runs `middleware` before the handlers of the routes registered after it.
+    pub fn middleware<M, A>(&mut self, middleware: M) -> MiddlewareScope<'_>
+    where
+        M: Middleware<A>,
+    {
+        MiddlewareScope {
+            bot: self,
+            middleware: Some(erase_middleware(middleware)),
+        }
+    }
+
+    fn add<H, A>(&mut self, kind: Kind, handler: H) -> &mut Route
+    where
+        H: Handler<A>,
+    {
+        let route = self.route(kind, handler);
+
+        self.routes.push(route);
+
+        let last = self.routes.len() - 1;
+
+        &mut self.routes[last]
+    }
+
+    fn route<H, A>(&self, kind: Kind, handler: H) -> Route
+    where
+        H: Handler<A>,
+    {
+        Route {
+            kind,
+            handler: erase_handler(handler),
+            middleware: self.middleware.clone(),
+            filters: Vec::new(),
+        }
+    }
+
+    /// The first route that matches, in registration order, then the fallback.
+    ///
+    /// Without a `username`, commands addressed with `@` never match.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the webhook dispatches in a later task"))]
+    pub(crate) fn find(&self, ctx: &Context, username: Option<&str>) -> Option<Match> {
+        self.routes
+            .iter()
+            .chain(&self.fallback)
+            .find_map(|route| route.matches(ctx, username))
+    }
+}
+
+impl Route {
+    /// Only matches updates `predicate` accepts. Calling it again requires every predicate to accept.
+    pub fn when(&mut self, predicate: impl Fn(&Context) -> bool + Send + Sync + 'static) -> &mut Self {
+        self.filters.push(Box::new(predicate));
+
+        self
+    }
+
+    fn matches(&self, ctx: &Context, username: Option<&str>) -> Option<Match> {
+        let (command_args, callback_data) = match &self.kind {
+            Kind::Command(name) => {
+                let command = Command::parse(ctx)?;
+
+                if command.name != name || !command.is_for(username) {
+                    return None;
+                }
+
+                (command.args(), None)
+            }
+            Kind::Message => {
+                ctx.message()?;
+
+                if Command::parse(ctx).is_some_and(|command| command.is_for(username)) {
+                    return None;
+                }
+
+                (None, None)
+            }
+            Kind::Callback(prefix) => {
+                let UpdateContent::CallbackQuery(query) = &ctx.update().content else {
+                    return None;
+                };
+                let data = query.data.as_deref()?.strip_prefix(prefix.as_str())?;
+
+                (None, Some(data.to_owned()))
+            }
+            Kind::Update => (None, None),
+        };
+
+        let matched = ctx.with_match(command_args.clone(), callback_data.clone());
+
+        self.filters.iter().all(|filter| filter(&matched)).then(|| Match {
+            handler: self.handler.clone(),
+            middleware: self.middleware.clone(),
+            command_args,
+            callback_data,
+        })
+    }
+}
+
+impl<'a> MiddlewareScope<'a> {
+    /// Applies the middleware only to the routes registered inside `routes`.
+    pub fn group(mut self, routes: impl FnOnce(&mut Bot)) {
+        let Some(middleware) = self.middleware.take() else {
+            return;
+        };
+        let outer = self.bot.middleware.len();
+
+        self.bot.middleware.push(middleware);
+        routes(self.bot);
+        self.bot.middleware.truncate(outer);
+    }
+}
+
+impl Drop for MiddlewareScope<'_> {
+    fn drop(&mut self) {
+        if let Some(middleware) = self.middleware.take() {
+            self.bot.middleware.push(middleware);
+        }
+    }
+}
+
+/// The leading `/name` or `/name@user` token of a message's text.
+struct Command<'a> {
+    name: &'a str,
+    user: Option<&'a str>,
+    rest: &'a str,
+}
+
+impl<'a> Command<'a> {
+    fn parse(ctx: &'a Context) -> Option<Self> {
+        let text = ctx.message()?.text.as_deref()?.strip_prefix('/')?;
+        let (token, rest) = text.split_at(text.find(char::is_whitespace).unwrap_or(text.len()));
+        let (name, user) = match token.split_once('@') {
+            Some((name, user)) => (name, Some(user)),
+            None => (token, None),
+        };
+
+        Some(Self { name, user, rest })
+    }
+
+    fn is_addressed(&self) -> bool {
+        self.user.is_some()
+    }
+
+    fn is_for(&self, username: Option<&str>) -> bool {
+        match (self.user, username) {
+            (None, _) => true,
+            (Some(user), Some(username)) => user.eq_ignore_ascii_case(username),
+            (Some(_), None) => false,
+        }
+    }
+
+    fn args(&self) -> Option<String> {
+        Some(self.rest.trim())
+            .filter(|rest| !rest.is_empty())
+            .map(str::to_owned)
+    }
+}
+
+/// Whether the message's text starts with a command addressed with `@`, which needs the bot's username to match.
+#[cfg_attr(not(test), expect(dead_code, reason = "the webhook dispatches in a later task"))]
+pub(crate) fn addressed_username(ctx: &Context) -> bool {
+    Command::parse(ctx).is_some_and(|command| command.is_addressed())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use laravel::prelude::Inject;
+    use laravel::testing::prelude::*;
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::handler::run_chain;
+    use crate::{Next, Telegram, TelegramServiceProvider};
+
+    const USERNAME: Option<&str> = Some("default_test_bot");
+
+    #[derive(Default)]
+    struct Log(Mutex<Vec<String>>);
+
+    impl Log {
+        fn push(&self, entry: impl Into<String>) {
+            self.0.lock().unwrap().push(entry.into());
+        }
+
+        fn entries(&self) -> Vec<String> {
+            self.0.lock().unwrap().clone()
+        }
+    }
+
+    fn noop(_: &mut Bot) {}
+
+    fn app() -> Application {
+        Application::configure()
+            .for_testing(env!("CARGO_MANIFEST_DIR"))
+            .with_providers(|providers| {
+                providers.add(TelegramServiceProvider::routes(noop));
+            })
+            .with_services(|app| {
+                app.instance(Log::default());
+            })
+            .create()
+    }
+
+    fn context(app: &Application, update: Value) -> Context {
+        let telegram = app.swap(Telegram::fake());
+
+        crate::testing::__test_context("default", telegram.bot("default"), update)
+    }
+
+    fn message(text: &str) -> Value {
+        json!({"update_id": 1, "message": {
+            "message_id": 1, "date": 0, "chat": {"id": 42, "type": "private"}, "text": text,
+        }})
+    }
+
+    fn callback(data: Option<&str>) -> Value {
+        json!({"update_id": 2, "callback_query": {
+            "id": "cb", "chat_instance": "ci", "data": data,
+            "from": {"id": 7, "is_bot": false, "first_name": "Ada"},
+        }})
+    }
+
+    /// Dispatches like the webhook, then returns what ran.
+    async fn dispatch(bot: &Bot, ctx: Context) -> Vec<String> {
+        if let Some(m) = bot.find(&ctx, USERNAME) {
+            let ctx = ctx.with_match(m.command_args, m.callback_data);
+
+            run_chain(&m.middleware, m.handler, ctx).await.unwrap();
+        }
+
+        laravel::resolve::<Log>().await.unwrap().entries()
+    }
+
+    async fn one(_: Context, log: Inject<Log>) {
+        log.push("one");
+    }
+
+    async fn two(_: Context, log: Inject<Log>) {
+        log.push("two");
+    }
+
+    async fn start(_: Context, log: Inject<Log>) {
+        log.push("start");
+    }
+
+    async fn tagged(ctx: Context, log: Inject<Log>) {
+        log.push(format!("{:?}", ctx.callback_data().or(ctx.command_args())));
+    }
+
+    async fn guard(ctx: Context, next: Next, log: Inject<Log>) -> laravel::Result<()> {
+        log.push("guard");
+
+        next.run(ctx).await
+    }
+
+    fn matches(bot: &Bot, ctx: &Context) -> bool {
+        bot.find(ctx, USERNAME).is_some()
+    }
+
+    #[laravel::test(app = app)]
+    async fn routes_match_in_registration_order(app: Application) {
+        let mut bot = Bot::new();
+        bot.message(one);
+        bot.message(two);
+
+        assert_eq!(dispatch(&bot, context(&app, message("hi"))).await, ["one"]);
+    }
+
+    #[laravel::test(app = app)]
+    async fn fallback_runs_last_wherever_registered(app: Application) {
+        let mut bot = Bot::new();
+        bot.fallback(one);
+        bot.command("start", start);
+
+        assert_eq!(dispatch(&bot, context(&app, message("/start"))).await, ["start"]);
+        assert_eq!(dispatch(&bot, context(&app, message("hello"))).await, ["start", "one"]);
+    }
+
+    #[laravel::test(app = app)]
+    async fn unmatched_updates_without_a_fallback_run_nothing(app: Application) {
+        let mut bot = Bot::new();
+        bot.command("start", start);
+
+        assert!(dispatch(&bot, context(&app, message("hello"))).await.is_empty());
+    }
+
+    #[laravel::test(app = app)]
+    async fn command_matching(app: Application) {
+        let mut bot = Bot::new();
+        bot.command("start", start);
+
+        for text in [
+            "/start",
+            "/start@default_test_bot",
+            "/start@Default_Test_Bot",
+            "/start now",
+        ] {
+            assert!(matches(&bot, &context(&app, message(text))), "{text}");
+        }
+
+        for text in ["/start@other_bot", "/started", "/Start", "start", " /start"] {
+            assert!(!matches(&bot, &context(&app, message(text))), "{text}");
+        }
+    }
+
+    #[laravel::test(app = app)]
+    async fn command_args_are_trimmed(app: Application) {
+        let mut bot = Bot::new();
+        bot.command("start", start);
+
+        for (text, args) in [
+            ("/start", None),
+            ("/start   ", None),
+            ("/start\nhello", Some("hello")),
+            ("/start a b", Some("a b")),
+            ("/start@default_test_bot  x ", Some("x")),
+        ] {
+            let found = bot.find(&context(&app, message(text)), USERNAME).unwrap();
+
+            assert_eq!(found.command_args.as_deref(), args, "{text}");
+        }
+    }
+
+    #[laravel::test(app = app)]
+    async fn messages_exclude_commands_for_this_bot(app: Application) {
+        let mut bot = Bot::new();
+        bot.message(one);
+
+        for text in ["hello", "/start@other_bot", "", "hi /start"] {
+            assert!(matches(&bot, &context(&app, message(text))), "{text}");
+        }
+
+        for text in ["/start", "/anything else", "/start@default_test_bot"] {
+            assert!(!matches(&bot, &context(&app, message(text))), "{text}");
+        }
+    }
+
+    #[laravel::test(app = app)]
+    async fn captions_are_not_commands(app: Application) {
+        let photo = json!({"update_id": 3, "message": {
+            "message_id": 1, "date": 0, "chat": {"id": 42, "type": "private"}, "caption": "/start",
+        }});
+        let mut commands = Bot::new();
+        commands.command("start", start);
+        let mut messages = Bot::new();
+        messages.message(one);
+
+        assert!(!matches(&commands, &context(&app, photo.clone())));
+        assert!(matches(&messages, &context(&app, photo)));
+    }
+
+    #[laravel::test(app = app)]
+    async fn edited_messages_are_not_matched_by_command_or_message(app: Application) {
+        let edited = json!({"update_id": 4, "edited_message": {
+            "message_id": 1, "date": 0, "chat": {"id": 42, "type": "private"}, "text": "/start",
+        }});
+        let mut bot = Bot::new();
+        bot.command("start", start);
+        bot.message(one);
+
+        assert!(!matches(&bot, &context(&app, edited.clone())));
+
+        bot.update(two);
+
+        assert_eq!(dispatch(&bot, context(&app, edited)).await, ["two"]);
+    }
+
+    #[laravel::test(app = app)]
+    async fn callback_prefixes(app: Application) {
+        let mut bot = Bot::new();
+        bot.callback("cards:", tagged);
+
+        let found = bot.find(&context(&app, callback(Some("cards:5"))), USERNAME).unwrap();
+        assert_eq!(found.callback_data.as_deref(), Some("5"));
+
+        let found = bot.find(&context(&app, callback(Some("cards:"))), USERNAME).unwrap();
+        assert_eq!(found.callback_data.as_deref(), Some(""));
+
+        assert!(!matches(&bot, &context(&app, callback(None))));
+        assert!(!matches(&bot, &context(&app, callback(Some("other:5")))));
+        assert!(!matches(&bot, &context(&app, message("cards:5"))));
+    }
+
+    #[laravel::test(app = app)]
+    async fn handlers_see_what_matched(app: Application) {
+        let mut bot = Bot::new();
+        bot.callback("cards:", tagged);
+
+        assert_eq!(
+            dispatch(&bot, context(&app, callback(Some("cards:5")))).await,
+            ["Some(\"5\")"]
+        );
+    }
+
+    #[laravel::test(app = app)]
+    async fn update_matches_every_kind(app: Application) {
+        let mut bot = Bot::new();
+        bot.update(one);
+
+        assert!(matches(&bot, &context(&app, message("hi"))));
+        assert!(matches(&bot, &context(&app, callback(None))));
+    }
+
+    #[laravel::test(app = app)]
+    async fn when_filters_a_route(app: Application) {
+        let mut bot = Bot::new();
+        bot.message(one).when(|ctx| ctx.text() == Some("yes"));
+        bot.message(two);
+
+        assert_eq!(dispatch(&bot, context(&app, message("yes"))).await, ["one"]);
+        assert_eq!(dispatch(&bot, context(&app, message("no"))).await, ["one", "two"]);
+    }
+
+    #[laravel::test(app = app)]
+    async fn when_sees_the_matched_command_args_and_stacks(app: Application) {
+        let mut bot = Bot::new();
+        bot.command("start", one)
+            .when(|ctx| ctx.command_args() == Some("a"))
+            .when(|ctx| ctx.text().is_some());
+
+        assert!(matches(&bot, &context(&app, message("/start a"))));
+        assert!(!matches(&bot, &context(&app, message("/start b"))));
+
+        bot.command("never", two).when(|_| true).when(|_| false);
+
+        assert!(!matches(&bot, &context(&app, message("/never"))));
+    }
+
+    #[laravel::test(app = app)]
+    async fn middleware_applies_to_later_routes_only(app: Application) {
+        let mut bot = Bot::new();
+        bot.command("a", one);
+        let _ = bot.middleware(guard);
+        bot.command("b", two);
+
+        assert_eq!(dispatch(&bot, context(&app, message("/a"))).await, ["one"]);
+        assert_eq!(
+            dispatch(&bot, context(&app, message("/b"))).await,
+            ["one", "guard", "two"]
+        );
+    }
+
+    #[laravel::test(app = app)]
+    async fn group_middleware_stays_inside_the_group(app: Application) {
+        let mut bot = Bot::new();
+        bot.middleware(guard).group(|bot| {
+            bot.command("x", one);
+        });
+        bot.command("y", two);
+
+        assert_eq!(dispatch(&bot, context(&app, message("/x"))).await, ["guard", "one"]);
+        assert_eq!(
+            dispatch(&bot, context(&app, message("/y"))).await,
+            ["guard", "one", "two"]
+        );
+    }
+
+    #[laravel::test(app = app)]
+    async fn groups_nest_and_apply_to_the_fallback(app: Application) {
+        async fn inner(ctx: Context, next: Next, log: Inject<Log>) -> laravel::Result<()> {
+            log.push("inner");
+
+            next.run(ctx).await
+        }
+
+        let mut bot = Bot::new();
+        bot.middleware(guard).group(|bot| {
+            bot.middleware(inner).group(|bot| {
+                bot.command("x", one);
+            });
+            bot.command("y", two);
+            bot.fallback(start);
+        });
+
+        assert_eq!(
+            dispatch(&bot, context(&app, message("/x"))).await,
+            ["guard", "inner", "one"]
+        );
+        assert_eq!(
+            dispatch(&bot, context(&app, message("/y"))).await,
+            ["guard", "inner", "one", "guard", "two"]
+        );
+        assert_eq!(
+            dispatch(&bot, context(&app, message("zzz"))).await,
+            ["guard", "inner", "one", "guard", "two", "guard", "start"]
+        );
+    }
+
+    #[laravel::test(app = app)]
+    async fn addressed_commands_need_the_username(app: Application) {
+        let mut bot = Bot::new();
+        bot.command("start", start);
+        let addressed = context(&app, message("/start@default_test_bot"));
+        let plain = context(&app, message("/start"));
+
+        assert!(bot.find(&addressed, None).is_none());
+        assert!(bot.find(&plain, None).is_some());
+        assert!(bot.find(&addressed, USERNAME).is_some());
+    }
+
+    #[laravel::test(app = app)]
+    async fn addressed_username_detects_at_commands(app: Application) {
+        for (text, addressed) in [
+            ("/start@bot", true),
+            ("/start@bot args", true),
+            ("/start", false),
+            ("/start args@bot", false),
+            ("hello@bot", false),
+        ] {
+            assert_eq!(addressed_username(&context(&app, message(text))), addressed, "{text}");
+        }
+
+        assert!(!addressed_username(&context(&app, callback(None))));
+    }
+}

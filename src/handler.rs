@@ -82,15 +82,10 @@ pub(crate) fn run_chain(middleware: &[ErasedMiddleware], handler: ErasedHandler,
     Box::pin(next.run(ctx))
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "the router stores handlers in a later task"))]
 pub(crate) fn erase_handler<Args>(handler: impl Handler<Args>) -> ErasedHandler {
     Arc::new(move |ctx| handler.call(ctx))
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the router stores middleware in a later task")
-)]
 pub(crate) fn erase_middleware<Args>(middleware: impl Middleware<Args>) -> ErasedMiddleware {
     Arc::new(move |ctx, next| middleware.call(ctx, next))
 }
@@ -221,13 +216,25 @@ mod tests {
     async fn first(ctx: Context, next: Next, trail: Inject<Trail>) -> laravel::Result<()> {
         trail.push("a");
 
-        next.run(ctx).await
+        let result = next.run(ctx).await;
+
+        trail.push("a out");
+
+        result
     }
 
     async fn second(ctx: Context, next: Next, trail: Inject<Trail>) -> laravel::Result<()> {
         trail.push("b");
 
-        next.run(ctx).await
+        let result = next.run(ctx).await;
+
+        trail.push("b out");
+
+        result
+    }
+
+    async fn fail(_: Context) -> laravel::Result<()> {
+        Err(laravel::Error::msg("handler failed"))
     }
 
     async fn stop(_: Context, _: Next) {}
@@ -245,6 +252,8 @@ mod tests {
     }
 
     async fn needs_missing(_: Context, _: Inject<NotRegistered>) {}
+
+    async fn middleware_needs_missing(_: Context, _: Next, _: Inject<NotRegistered>) {}
 
     #[laravel::test(app = app)]
     async fn handlers_receive_injected_services(app: Application) {
@@ -269,12 +278,24 @@ mod tests {
         run_chain(&middleware, erase_handler(record), context(&app))
             .await
             .unwrap();
-        assert_eq!(trail().await, ["a", "b", "handler"]);
+        assert_eq!(trail().await, ["a", "b", "handler", "b out", "a out"]);
 
         run_chain(&[erase_middleware(stop)], erase_handler(record), context(&app))
             .await
             .unwrap();
-        assert_eq!(trail().await, ["a", "b", "handler"]);
+        assert_eq!(trail().await, ["a", "b", "handler", "b out", "a out"]);
+    }
+
+    #[laravel::test(app = app)]
+    async fn handler_errors_propagate_through_middleware(app: Application) {
+        let middleware = [erase_middleware(first), erase_middleware(second)];
+
+        let error = run_chain(&middleware, erase_handler(fail), context(&app))
+            .await
+            .unwrap_err();
+
+        assert!(error.to_string().contains("handler failed"), "{error}");
+        assert_eq!(trail().await, ["a", "b", "b out", "a out"]);
     }
 
     #[laravel::test(app = app)]
@@ -295,6 +316,20 @@ mod tests {
         let error = erase_handler(needs_missing)(context(&app)).await.unwrap_err();
 
         assert!(error.to_string().contains("NotRegistered"), "{error}");
+    }
+
+    #[laravel::test(app = app)]
+    async fn missing_middleware_services_fail_with_the_type(app: Application) {
+        let error = run_chain(
+            &[erase_middleware(middleware_needs_missing)],
+            erase_handler(record),
+            context(&app),
+        )
+        .await
+        .unwrap_err();
+
+        assert!(error.to_string().contains("NotRegistered"), "{error}");
+        assert!(trail().await.is_empty());
     }
 
     #[test]

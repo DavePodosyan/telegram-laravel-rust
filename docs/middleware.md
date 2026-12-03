@@ -20,7 +20,7 @@ pub async fn auth(ctx: Context, next: Next) -> laravel::Result<()> {
 }
 ```
 
-This is the same shape as Laravel Rust's `#[middleware]`. Like a [handler](handlers.md), middleware may take up to 8 `Inject<T>` services after `Next`, and returns `laravel::Result<()>` or `()`:
+This is modelled on Laravel Rust's `#[middleware]`, but it takes no attribute, and `Context` comes first, with services after `Next`. Like a [handler](handlers.md), middleware may take up to 8 `Inject<T>` services after `Next`, and returns `laravel::Result<()>` or `()`:
 
 ```rust
 use laravel::prelude::*;

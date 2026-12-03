@@ -1,0 +1,94 @@
+# Routing
+
+Routes connect updates to [handlers](handlers.md). Declare them in the route function you gave `TelegramServiceProvider::routes`, usually `src/routes/telegram.rs`:
+
+```rust
+use telegram_laravel::prelude::*;
+
+use crate::telegram::{admin, cards, commands, middleware::{admin_only, auth}};
+
+pub fn routes(bot: &mut Bot) {
+    let _ = bot.middleware(auth);
+
+    bot.command("start", commands::start);
+    bot.command("cards", cards::index);
+    bot.callback("cards:", cards::show);
+    bot.message(cards::store).when(|ctx| ctx.text().is_some_and(|text| text.parse::<u32>().is_ok()));
+
+    bot.middleware(admin_only).group(|bot| {
+        bot.command("stats", admin::stats);
+    });
+
+    bot.fallback(commands::help);
+}
+```
+
+`telegram_laravel::prelude` brings in `Bot`, `Context`, `Next`, `Telegram` and `Inject`.
+
+## Routes
+
+| Method | Matches |
+| --- | --- |
+| `bot.command("start", h)` | a new message whose text is `/start`, `/start args` or `/start@this_bot args` |
+| `bot.message(h)` | a new message that isn't a command |
+| `bot.callback("cards:", h)` | a callback query whose data starts with `cards:` |
+| `bot.update(h)` | an update of any kind |
+| `bot.fallback(h)` | an update no other route matched |
+
+Each method returns the `Route`, so you can chain `.when(...)` onto it.
+
+## Matching rules
+
+- `command` and `message` match only `Update.message`, which is a new message in a private chat or a group. Edited messages, channel posts and business messages aren't matched, so editing an old `/start` message doesn't run the command again. To handle those, use `bot.update(h).when(...)` and look at `ctx.update()`.
+- A command is the first whitespace-delimited word of the message's text, starting with `/`. Pass the name without the slash. Command names are case-sensitive: `command("start")` matches `/start` but not `/Start` or `/started`.
+- A caption is never a command. A photo captioned `/start` matches `message`, not `command`.
+- `/start@this_bot` matches when the name after `@` equals the bot's username, ignoring case. `/start@other_bot` matches no `command` route, and counts as a plain message for `message`.
+- Text that starts with `/` and isn't addressed to another bot is a command, so `bot.message(h)` doesn't see `/unknown`. Register a `fallback` to answer unknown commands.
+- `ctx.command_args()` is the text after the command word, trimmed. It is `None` when nothing follows, so `/start`, `/start   ` and `/start@this_bot` have no arguments, and `/start a b` has `a b`. The arguments may start on the next line.
+- A `callback` route matches when the query's data starts with the prefix, and `ctx.callback_data()` is the rest, which can be an empty string. A callback query without data never matches.
+- `update` and `fallback` match anything.
+
+## Order
+
+Routes are tried in the order they're registered, and the first match runs. Only one route runs per update. The fallback is always tried last, wherever you register it, so a specific route registered after it still wins. When nothing matches and there's no fallback, the update is ignored.
+
+## Filtering with `when`
+
+`.when(predicate)` narrows a route. The route only matches when its kind matches and the predicate returns `true`. The predicate gets the `Context` and sees `ctx.command_args()` and `ctx.callback_data()` for that route. Calling `when` more than once requires every predicate to be `true`:
+
+```rust
+bot.message(cards::store).when(|ctx| ctx.text().is_some_and(is_card_number));
+bot.callback("cards:", cards::show).when(|ctx| ctx.callback_data() != Some(""));
+```
+
+A predicate is a plain closure, not an `async` one. Do slow work, such as database queries, in the handler or in [middleware](middleware.md) instead.
+
+## Middleware scope
+
+Each route runs behind the middleware that was registered before it. A route captures the middleware stack as it was when the route was registered, so later middleware doesn't affect it:
+
+```rust
+bot.command("help", commands::help);   // no auth
+
+let _ = bot.middleware(auth);          // every route registered below
+
+bot.command("cards", cards::index);    // auth
+bot.fallback(commands::help);          // auth, wherever the fallback is registered
+```
+
+`bot.middleware(m)` returns a `MiddlewareScope`. Dropping it, as above, appends the middleware to every route registered after it. The compiler warns about a dropped scope, which is why the examples bind it with `let _ =`. Calling `.group(...)` on it applies the middleware only to the routes registered inside the closure, and it ends with the closure:
+
+```rust
+bot.middleware(admin_only).group(|bot| {
+    bot.command("stats", admin::stats);
+    bot.command("ban", admin::ban);
+});
+
+bot.command("start", commands::start); // not behind admin_only
+```
+
+Groups nest, and middleware runs outermost first, as [middleware](middleware.md) describes. Middleware runs only for updates that matched a route, including the fallback.
+
+## Commands addressed to a bot
+
+In a group chat, Telegram sends `/start@this_bot` when a user picks a command from the menu. The webhook compares the name after `@` with the bot's username, which is `TELEGRAM_USERNAME` when set, and otherwise one `getMe` call that is remembered. Only addressed commands need the username, so bots whose users never see `@` don't make the call. Without a known username, an addressed command matches no `command` route. Setting `TELEGRAM_USERNAME` avoids the extra request. See [sending](sending.md) for `telegram.username()`.

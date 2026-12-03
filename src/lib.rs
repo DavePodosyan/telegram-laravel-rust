@@ -21,6 +21,12 @@ pub use context::Context;
 pub use handler::{Handler, IntoHandlerResult, Middleware, Next};
 pub use provider::TelegramServiceProvider;
 pub use reply::{AnswerCallbackBuilder, IntoReplyMarkup, ReplyBuilder};
-pub use router::{Bot, RoutesFn};
+pub use router::{Bot, MiddlewareScope, Route, RoutesFn};
 pub use telegram::Telegram;
 pub use testing::SentCall;
+
+/// What a route file needs: `use telegram_laravel::prelude::*;`.
+pub mod prelude {
+    pub use crate::{Bot, Context, Next, Telegram};
+    pub use laravel::prelude::Inject;
+}

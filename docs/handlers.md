@@ -12,9 +12,7 @@ pub async fn start(ctx: Context, cards: Inject<Cards>) -> laravel::Result<()> {
     let user = ctx.from()?;
     let count = cards.count_for(user.id).await?;
 
-    ctx.reply(format!("Hi <b>{}</b>, you have {count} cards.", user.first_name))
-        .html()
-        .await?;
+    ctx.reply(format!("Hi {}, you have {count} cards.", user.first_name)).await?;
 
     Ok(())
 }
@@ -25,7 +23,7 @@ Handlers are registered in your route file, as [routing](routing.md) describes.
 ## Arguments and return types
 
 - The first argument is always `Context`.
-- Up to 8 `Inject<T>` arguments follow. Each is resolved from the container with `laravel::resolve::<T>()` when the handler runs, so register the service with `with_services` or `#[singleton]`, as Laravel Rust's container docs describe. A service that isn't registered fails the update with an error naming its type.
+- Up to 8 `Inject<T>` arguments follow. Each is resolved from the container with `laravel::resolve::<T>()` when the handler runs, so register the service with `with_services` or `#[singleton]`, as `docs/container.md` in the `laravel-rust` crate describes. A service that isn't registered fails the update with an error naming its type.
 - The handler returns `laravel::Result<()>`, so `?` works on queries, HTTP calls and the Bot API, or `()` when nothing can fail.
 
 A handler with any other shape doesn't compile, and the error says what a handler may take:
@@ -62,7 +60,7 @@ pub async fn limit(ctx: Context) -> laravel::Result<()> {
 | --- | --- |
 | `ctx.update()` | `&api::updates::Update`, the full update |
 | `ctx.message()` | `Option<&Message>`, for a new message |
-| `ctx.text()` | `Option<&str>`, a message's text or a photo's caption |
+| `ctx.text()` | `Option<&str>`, the text, or else the caption, of a new message (`Update.message`). It is `None` for edited messages, channel posts and other updates |
 | `ctx.command_args()` | `Option<&str>`, the text after the command (`/start abc` gives `abc`) |
 | `ctx.callback_data()` | `Option<&str>`, the data after the matched prefix |
 | `ctx.from()` | `laravel::Result<&User>`, the sender of a message or callback query |
