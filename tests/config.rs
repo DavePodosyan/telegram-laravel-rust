@@ -55,15 +55,25 @@ async fn empty_values_count_as_missing() {
     assert_eq!(bot.token(), None);
 }
 
+const TOKEN: &str = "123456789:AAHdistinctiveTokenNeedle_xyz";
+const SECRET: &str = "distinctive-webhook-secret-needle";
+
 #[laravel::test]
-async fn debug_output_redacts_the_token() {
-    let app = booted(TelegramServiceProvider::routes(noop), &[("TELEGRAM_TOKEN", "t1")]).await;
+async fn debug_output_redacts_the_token_and_webhook_secret() {
+    let app = booted(
+        TelegramServiceProvider::routes(noop),
+        &[("TELEGRAM_TOKEN", TOKEN), ("TELEGRAM_WEBHOOK_SECRET", SECRET)],
+    )
+    .await;
 
     let config = app.config().section::<TelegramConfig>();
-    let debug = format!("{:?} {:?}", config.bot("default").unwrap(), config);
+    let debug = format!("{:?} {:?} {:#?}", config.bot("default").unwrap(), config, config);
 
-    assert!(debug.contains("[redacted]"));
-    assert!(!debug.contains("t1"));
+    assert!(debug.contains(r#"token: Some("[redacted]")"#), "{debug}");
+    assert!(debug.contains(r#"webhook_secret: Some("[redacted]")"#), "{debug}");
+    assert!(!debug.contains(TOKEN), "{debug}");
+    assert!(!debug.contains("distinctiveTokenNeedle"), "{debug}");
+    assert!(!debug.contains(SECRET), "{debug}");
 }
 
 #[laravel::test]

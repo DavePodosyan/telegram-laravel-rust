@@ -32,11 +32,10 @@ fn configured_username() -> Application {
     )
 }
 
+const TOKEN: &str = "123456789:AAHdistinctiveTokenNeedle_xyz";
+
 fn with_token() -> Application {
-    build(
-        TelegramServiceProvider::routes(noop),
-        &[("TELEGRAM_TOKEN", "123:secret")],
-    )
+    build(TelegramServiceProvider::routes(noop), &[("TELEGRAM_TOKEN", TOKEN)])
 }
 
 fn message(text: &str) -> SendMessageParams {
@@ -174,7 +173,11 @@ async fn missing_token_fails_on_use(app: Application) {
 async fn tokens_stay_out_of_debug_output(app: Application) {
     let telegram = app.resolve::<Telegram>().await;
 
-    assert!(!format!("{:?}", telegram.bot("default")).contains("secret"));
+    let debug = format!("{:?} {:#?}", telegram.bot("default"), telegram.bot("default"));
+
+    assert!(debug.contains("default"), "{debug}");
+    assert!(!debug.contains(TOKEN), "{debug}");
+    assert!(!debug.contains("distinctiveTokenNeedle"), "{debug}");
 }
 
 #[test]
