@@ -25,6 +25,7 @@ mod polling;
 mod provider;
 mod reply;
 mod router;
+mod skill;
 mod telegram;
 pub mod testing;
 mod webhook;

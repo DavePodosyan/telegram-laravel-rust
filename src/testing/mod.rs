@@ -13,7 +13,18 @@ pub mod prelude {
     pub use crate::Telegram;
 }
 
-use crate::{Client, Context};
+use std::sync::LazyLock;
+
+use crate::{Client, Context, skill};
+
+/// The agent skill's files as (path, contents), for this package's own tests.
+#[doc(hidden)]
+pub fn __skill_files() -> &'static [(&'static str, &'static str)] {
+    static FILES: LazyLock<Vec<(&str, &str)>> =
+        LazyLock::new(|| skill::FILES.iter().map(|file| (file.path, file.contents)).collect());
+
+    &FILES
+}
 
 /// Builds a [`Context`] from update JSON, for this package's own tests.
 #[doc(hidden)]
