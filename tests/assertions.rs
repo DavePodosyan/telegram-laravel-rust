@@ -319,3 +319,38 @@ async fn client_failures_only_affect_that_bot(app: Application) {
     telegram.bot("default").assert_sent_times("sendMessage", 1);
     telegram.bot("support").assert_sent_times("sendMessage", 1);
 }
+
+#[laravel::test(app = app)]
+async fn assert_sent_in_order_passes_on_the_relative_order(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/start").await;
+    app.telegram().bot("support").text("/start").await;
+    let params = GetChatMemberCountParams::builder().chat_id(1001).build();
+    telegram.get_chat_member_count(&params).await.ok();
+
+    telegram.assert_sent_in_order(&["sendMessage", "getChatMemberCount"]);
+    telegram.assert_sent_in_order(&["sendMessage", "sendMessage"]);
+    telegram.bot("support").assert_sent_in_order(&["sendMessage"]);
+}
+
+#[laravel::test(app = app)]
+async fn assert_sent_in_order_fails_on_another_order(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/start").await;
+    telegram.bot("support").assert_nothing_sent();
+
+    let message = panic_message(|| telegram.assert_sent_in_order(&["getMe", "sendMessage"]));
+    assert!(
+        message.starts_with("Expected the Telegram bot to send `getMe`, `sendMessage` in that order"),
+        "{message}"
+    );
+    assert!(message.contains("  default: sendMessage"), "{message}");
+
+    let message = panic_message(|| telegram.bot("support").assert_sent_in_order(&["sendMessage"]));
+    assert!(
+        message.starts_with("Expected the `support` bot to send `sendMessage` in that order"),
+        "{message}"
+    );
+}

@@ -23,14 +23,6 @@ pub fn __test_context(bot: &str, client: Client, update: serde_json::Value) -> C
     Context::new(bot.to_owned(), client, update)
 }
 
-/// Every method the fake received, in order, for this package's own tests.
-#[doc(hidden)]
-pub fn __sent_methods(telegram: &crate::Telegram) -> Vec<String> {
-    let fake = telegram.fake.as_deref().expect("__sent_methods needs the fake");
-
-    fake.sent_methods()
-}
-
 /// Attaches what the router would have matched, for this package's own tests.
 #[doc(hidden)]
 pub fn __test_with_match(ctx: &Context, command_args: Option<&str>, callback_data: Option<&str>) -> Context {

@@ -248,15 +248,6 @@ impl FakeState {
         Value::Array(updates)
     }
 
-    pub(crate) fn sent_methods(&self) -> Vec<String> {
-        self.sent
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|call| call.method.clone())
-            .collect()
-    }
-
     /// The recorded calls to `method`, for one bot or all of them.
     fn calls(&self, bot: Option<&str>, method: &str) -> Vec<SentCall> {
         self.sent
@@ -295,6 +286,20 @@ impl FakeState {
             self.fail(
                 bot,
                 format!("not to send `{method}`, but it was sent {actual} time(s)."),
+            );
+        }
+    }
+
+    fn assert_sent_in_order(&self, bot: Option<&str>, methods: &[&str]) {
+        let calls = self.in_scope(bot);
+        let mut sent = calls.iter().map(|call| call.method.as_str());
+
+        if !methods.iter().all(|method| sent.any(|sent| sent == *method)) {
+            let order: Vec<_> = methods.iter().map(|method| format!("`{method}`")).collect();
+
+            self.fail(
+                bot,
+                format!("to send {} in that order, but it didn't.", order.join(", ")),
             );
         }
     }
@@ -725,6 +730,17 @@ impl Telegram {
         require_fake(&self.fake, "Telegram assertions need").assert_not_sent(None, method);
     }
 
+    /// Asserts that bots sent `methods` in this order, though other calls may come between them,
+    /// such as `telegram.assert_sent_in_order(&["deleteWebhook", "getUpdates"])`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when one of them wasn't sent after the one before it, listing every call made. Also
+    /// panics when this isn't the fake.
+    pub fn assert_sent_in_order(&self, methods: &[&str]) {
+        require_fake(&self.fake, "Telegram assertions need").assert_sent_in_order(None, methods);
+    }
+
     /// Asserts that no bot sent anything.
     ///
     /// # Panics
@@ -784,6 +800,16 @@ impl Client {
     /// Panics when it did. Also panics when this isn't the fake.
     pub fn assert_not_sent(&self, method: &str) {
         self.fake_state().assert_not_sent(Some(self.bot_name()), method);
+    }
+
+    /// Asserts that this bot sent `methods` in this order, though other calls may come between them.
+    ///
+    /// # Panics
+    ///
+    /// Panics when one of them wasn't sent after the one before it, listing this bot's calls. Also
+    /// panics when this isn't the fake.
+    pub fn assert_sent_in_order(&self, methods: &[&str]) {
+        self.fake_state().assert_sent_in_order(Some(self.bot_name()), methods);
     }
 
     /// Asserts that this bot sent nothing.

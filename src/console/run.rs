@@ -60,7 +60,7 @@ pub async fn run_bot(
     Ok(polling::run(console, routes, &telegram.bot(&bot), options, stop).await)
 }
 
-fn parse_allowed_updates(names: &[String]) -> Result<Option<Vec<AllowedUpdate>>, String> {
+pub(super) fn parse_allowed_updates(names: &[String]) -> Result<Option<Vec<AllowedUpdate>>, String> {
     if names.is_empty() {
         return Ok(None);
     }

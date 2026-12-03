@@ -9,7 +9,6 @@ use laravel::console::Signal;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use telegram_laravel::testing::__conversation::ConversationKey;
-use telegram_laravel::testing::__sent_methods;
 use telegram_laravel::testing::prelude::*;
 use telegram_laravel::{Bot, Context, Conversation, Flow, TelegramServiceProvider};
 
@@ -134,8 +133,7 @@ async fn delete_webhook_flag_removes_it_first(app: Application) {
         .assert_error_output_contains("pending updates are kept");
 
     telegram.assert_sent("deleteWebhook", |p| p["drop_pending_updates"] != true);
-    let methods = __sent_methods(&telegram);
-    assert_eq!(methods, ["getWebhookInfo", "deleteWebhook", "getUpdates"]);
+    telegram.assert_sent_in_order(&["getWebhookInfo", "deleteWebhook", "getUpdates"]);
 }
 
 #[laravel::test(app = app)]

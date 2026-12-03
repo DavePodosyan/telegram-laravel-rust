@@ -73,6 +73,7 @@ Under the fake, a bot's username is `<bot>_test_bot`, such as `default_test_bot`
 | `assert_sent(method, check)` | At least one call to `method` has params the `check` accepts. |
 | `assert_sent_times(method, n)` | `method` was called exactly `n` times. |
 | `assert_not_sent(method)` | `method` was never called. |
+| `assert_sent_in_order(&[methods])` | The methods were called in this order, with any other calls between them. |
 | `assert_nothing_sent()` | No call was made. |
 | `sent(method)` | Returns the `Vec<SentCall>` for `method`, each with `bot`, `method` and `params`. |
 
