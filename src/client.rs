@@ -14,6 +14,7 @@ use serde_json::Value;
 use tokio::sync::OnceCell;
 
 use crate::config::env_prefix;
+use crate::errors::into_laravel;
 use crate::pacing::{self, Chat};
 use crate::testing::fake::FakeState;
 
@@ -135,11 +136,13 @@ fn token_end(bytes: &[u8], start: usize) -> Option<usize> {
     (secret >= 30).then_some(colon + 1 + secret)
 }
 
+/// An error the package makes itself, such as a missing token. Code 0 keeps it from counting as
+/// Telegram refusing a call.
 pub(crate) fn api_error(description: &str) -> frankenstein::Error {
     frankenstein::Error::Api(ErrorResponse {
         ok: false,
         description: description.to_owned(),
-        error_code: 500,
+        error_code: 0,
         parameters: None,
     })
 }
@@ -224,11 +227,7 @@ impl Client {
             internal: true,
         };
 
-        let response = self
-            .transport
-            .call(&self.bot, call)
-            .await
-            .map_err(|error| laravel::abort_with(500, describe(&error)))?;
+        let response = self.transport.call(&self.bot, call).await.map_err(into_laravel)?;
         let me = serde_json::from_value::<MethodResponse<BotFullInfo>>(response)
             .map_err(|error| laravel::abort_with(500, error.to_string()))?;
 

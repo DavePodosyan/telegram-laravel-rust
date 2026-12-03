@@ -5,8 +5,8 @@ use frankenstein::types::{InlineKeyboardMarkup, LinkPreviewOptions, MaybeInacces
 use frankenstein::updates::UpdateContent;
 use frankenstein::{AsyncTelegramApi, ParseMode};
 
-use crate::client::describe;
 use crate::context::Context;
+use crate::errors::{TelegramError, into_laravel};
 use crate::reply::{BoxFuture, IntoReplyMarkup};
 
 /// An `editMessageText` of the message whose button was pressed, sent when awaited.
@@ -94,15 +94,6 @@ fn inline_keyboard(markup: ReplyMarkup) -> laravel::Result<InlineKeyboardMarkup>
     }
 }
 
-/// Telegram's answer to an edit that changes nothing, which counts as success.
-pub(crate) fn not_modified(error: &frankenstein::Error) -> bool {
-    matches!(
-        error,
-        frankenstein::Error::Api(response)
-            if response.error_code == 400 && response.description.contains("message is not modified")
-    )
-}
-
 impl IntoFuture for EditBuilder {
     type Output = laravel::Result<()>;
     type IntoFuture = BoxFuture<()>;
@@ -131,8 +122,8 @@ impl IntoFuture for EditBuilder {
 
             match self.ctx.api().edit_message_text(&params).await {
                 Ok(_) => Ok(()),
-                Err(error) if not_modified(&error) => Ok(()),
-                Err(error) => Err(laravel::abort_with(500, describe(&error))),
+                Err(error) if error.is_not_modified() => Ok(()),
+                Err(error) => Err(into_laravel(error)),
             }
         })
     }

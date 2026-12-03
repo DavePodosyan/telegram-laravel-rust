@@ -10,9 +10,8 @@ use super::registry::{Tapped, Then};
 use super::store::{self, MenuKey, Saved};
 use super::{Format, Registered, Screen};
 use crate::Context;
-use crate::client::describe;
 use crate::conversation::{CacheUnavailable, beside, locked};
-use crate::edit::not_modified;
+use crate::errors::{TelegramError, into_laravel};
 use crate::handler::ErasedHandler;
 use crate::router::Bot;
 use crate::webhook::run_guarded;
@@ -221,26 +220,10 @@ async fn delete_message(ctx: &Context, key: &MenuKey) -> laravel::Result<()> {
 fn settle(result: Result<(), frankenstein::Error>) -> laravel::Result<bool> {
     match result {
         Ok(()) => Ok(true),
-        Err(error) if not_modified(&error) => Ok(true),
-        Err(error) if gone(&error) => Ok(false),
-        Err(error) => Err(laravel::abort_with(500, describe(&error))),
+        Err(error) if error.is_not_modified() => Ok(true),
+        Err(error) if error.is_message_gone() => Ok(false),
+        Err(error) => Err(into_laravel(error)),
     }
-}
-
-/// Telegram's answers for a message that was deleted or can no longer be changed.
-fn gone(error: &frankenstein::Error) -> bool {
-    const GONE: &[&str] = &[
-        "message to edit not found",
-        "message can't be edited",
-        "message to delete not found",
-        "message can't be deleted",
-    ];
-
-    matches!(
-        error,
-        frankenstein::Error::Api(response)
-            if response.error_code == 400 && GONE.iter().any(|gone| response.description.contains(gone))
-    )
 }
 
 fn parse_mode(format: Format) -> Option<ParseMode> {

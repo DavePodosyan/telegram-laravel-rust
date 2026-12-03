@@ -12,6 +12,7 @@ use frankenstein::updates::UpdateContent;
 
 use crate::client::describe;
 use crate::context::Context;
+use crate::errors::into_laravel;
 
 pub(crate) type BoxFuture<T> = Pin<Box<dyn Future<Output = laravel::Result<T>> + Send>>;
 
@@ -111,12 +112,7 @@ impl IntoFuture for ReplyBuilder {
                 .maybe_disable_notification(self.silent.then_some(true))
                 .maybe_link_preview_options(self.no_preview.then_some(LinkPreviewOptions::DISABLED))
                 .build();
-            let response = self
-                .ctx
-                .api()
-                .send_message(&params)
-                .await
-                .map_err(|error| laravel::abort_with(500, describe(&error)))?;
+            let response = self.ctx.api().send_message(&params).await.map_err(into_laravel)?;
 
             Ok(response.result)
         })
@@ -173,7 +169,7 @@ impl IntoFuture for AnswerCallbackBuilder {
                 .api()
                 .answer_callback_query(&params)
                 .await
-                .map_err(|error| laravel::abort_with(500, describe(&error)))?;
+                .map_err(into_laravel)?;
             self.ctx.mark_answered();
 
             Ok(())

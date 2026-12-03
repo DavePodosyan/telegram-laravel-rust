@@ -246,7 +246,7 @@ async fn direct_calls_show_frankensteins_display(app: Application) {
     let telegram = app.resolve::<Telegram>().await;
 
     let error = telegram.send_message(&message("hi")).await.unwrap_err();
-    let expected = "Api Error ErrorResponse { ok: false, description: \"Set TELEGRAM_TOKEN to use the `default` Telegram bot.\", error_code: 500, parameters: None }";
+    let expected = "Api Error ErrorResponse { ok: false, description: \"Set TELEGRAM_TOKEN to use the `default` Telegram bot.\", error_code: 0, parameters: None }";
 
     assert_eq!(error.to_string(), expected);
     assert_eq!(laravel::Error::from(error).to_string(), expected);

@@ -15,6 +15,7 @@ use tokio::sync::watch;
 use crate::client::{describe, mask_token};
 use crate::config::env_prefix;
 use crate::conversation::{ConversationKey, is_busy};
+use crate::errors::TelegramError;
 use crate::pipeline::{self, Outcome};
 use crate::router::Bot;
 use crate::{Client, Context};
@@ -358,18 +359,13 @@ async fn handle_update(routes: &Bot, client: &Client, update: Update) {
 /// Whether polling can't go on: a rejected or malformed token, or another consumer of the bot's
 /// updates.
 fn is_fatal(error: &frankenstein::Error) -> bool {
-    matches!(error, frankenstein::Error::Api(response) if matches!(response.error_code, 401 | 404 | 409))
+    matches!(error.telegram_code(), Some(401 | 404 | 409))
 }
 
 /// Why a call failed, and what to do about it.
 fn explain(bot: &str, error: &frankenstein::Error) -> String {
     let description = describe(error);
-    let code = match error {
-        frankenstein::Error::Api(response) => Some(response.error_code),
-        _ => None,
-    };
-
-    match code {
+    match error.telegram_code() {
         Some(401 | 404) => format!(
             "Telegram rejected the `{bot}` bot's token ({description}). Check {}TOKEN.",
             env_prefix(bot)

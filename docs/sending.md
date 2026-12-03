@@ -30,7 +30,46 @@ telegram.bot("admin").send_message(&params).await?;
 
 ## Errors
 
-Requests return frankenstein's `Error`. The package adds these descriptions:
+When a call fails, `TelegramError` (in the prelude) tells you what Telegram meant, so you can decide what to do about the chat. The checks work on frankenstein's `Error` from a direct call, on the `laravel::Error` from `ctx.reply(..)`, `ctx.answer_callback()`, `ctx.edit(..)` or `telegram.username()`, and on either after `?`:
+
+| Check | True for |
+| --- | --- |
+| `is_blocked()` | 403: the user blocked the bot |
+| `is_deactivated()` | 403: the user deleted their account |
+| `is_kicked()` | 403: the bot was removed from the group or channel |
+| `is_chat_not_found()` | 400: the chat doesn't exist, or the bot never talked to it |
+| `is_unreachable()` | any 403, or chat not found: stop messaging this chat |
+| `is_not_modified()` | 400: an edit that changes nothing |
+| `is_message_gone()` | 400: the message to edit or delete is gone, or can't be edited or deleted any more |
+| `is_rate_limited()` | 429: Telegram's flood limit |
+
+`telegram_code()` and `telegram_description()` return Telegram's `error_code` and `description`, and `retry_after()` the wait Telegram asked for. For any error that isn't Telegram refusing a call, such as a network failure or a handler's own error, every check is `false` and every value `None`.
+
+```rust
+use telegram_laravel::prelude::*;
+
+match ctx.reply("Your order shipped").await {
+    Ok(_) => {}
+    Err(error) if error.is_blocked() => tracing::info!("the user blocked the bot"),
+    Err(error) => return Err(error),
+}
+```
+
+The package's helpers fail with an `ApiError`, whose message is Telegram's description alone, such as `Bad Request: chat not found`, and whose `source()` is frankenstein's error. A direct call such as `telegram.send_message(&params).await?` returns frankenstein's error unchanged, and its text is frankenstein's `Display`, which wraps the description:
+
+```text
+Api Error ErrorResponse { ok: false, description: "Bad Request: chat not found", error_code: 400, parameters: None }
+```
+
+For the clean message, wrap it in `ApiError`; the checks still work:
+
+```rust
+use telegram_laravel::ApiError;
+
+telegram.send_message(&params).await.map_err(ApiError::from)?;
+```
+
+The package adds its own errors, with these descriptions:
 
 ```text
 Set TELEGRAM_TOKEN to use the `default` Telegram bot.
@@ -38,29 +77,63 @@ No Telegram bot named `x` is registered. Registered bots: default, admin.
 No Telegram bot named `default` is registered. Registered bots: admin. Register a `default` bot, or reach another with telegram.bot(name).
 ```
 
-In order: the bot is registered but has no token (named bots read `TELEGRAM_<NAME>_TOKEN`); the name passed to `bot` is not registered; only named bots are registered, so use `bot`.
-
-`ctx.reply(...)`, `ctx.answer_callback()` and `telegram.username()` fail with the description alone, exactly as listed above, and so do Telegram's own refusals, such as `Bad Request: chat not found`.
-
-A direct call such as `telegram.send_message(&params).await?` returns frankenstein's error unchanged, and its text is frankenstein's `Display`, which wraps the description:
+In order: the bot is registered but has no token (named bots read `TELEGRAM_<NAME>_TOKEN`); the name passed to `bot` is not registered; only named bots are registered, so use `bot`. They aren't Telegram refusals, so `telegram_code()` is `None` for them; their `error_code` is `0`:
 
 ```text
-Api Error ErrorResponse { ok: false, description: "Set TELEGRAM_TOKEN to use the `default` Telegram bot.", error_code: 500, parameters: None }
+Api Error ErrorResponse { ok: false, description: "Set TELEGRAM_TOKEN to use the `default` Telegram bot.", error_code: 0, parameters: None }
 ```
 
-To get the description itself, match the `Api` variant:
+The flood-limit error [pacing](#pacing) returns when the wait doesn't fit the budget is a `429`, so `is_rate_limited()` is true and `retry_after()` says how long to wait.
+
+Tokens never appear in errors, logs or `Debug` output.
+
+### Broadcasting to subscribers
+
+A job that sends to one subscriber marks them inactive once Telegram says the chat can't be reached, and goes back on the queue when the flood limit refuses it:
 
 ```rust
-use telegram_laravel::api::Error;
+use laravel::model::update;
+use laravel::prelude::*;
+use laravel::queue::{Attempt, Queueable, job};
+use telegram_laravel::ApiError;
+use telegram_laravel::api::AsyncTelegramApi;
+use telegram_laravel::api::methods::SendMessageParams;
+use telegram_laravel::prelude::*;
 
-match telegram.send_message(&params).await {
-    Ok(response) => println!("sent message {}", response.result.message_id),
-    Err(Error::Api(response)) => tracing::warn!("Telegram refused: {}", response.description),
-    Err(error) => return Err(error.into()),
+use crate::models::Subscriber;
+
+#[derive(Queueable)]
+pub struct SendAnnouncement {
+    pub subscriber: Subscriber,
+    pub text: String,
+}
+
+#[job(retry_for = 1.hours(), max_errors = 3)]
+impl SendAnnouncement {
+    async fn handle(self, attempt: &Attempt, telegram: Inject<Telegram>) -> laravel::Result<()> {
+        let mut subscriber = self.subscriber;
+        let params = SendMessageParams::builder()
+            .chat_id(subscriber.chat_id)
+            .text(self.text)
+            .build();
+
+        match telegram.send_message(&params).await {
+            Ok(_) => {}
+            Err(error) if error.is_unreachable() => {
+                update!(subscriber { active: false }).await?;
+            }
+            Err(error) if error.is_rate_limited() => {
+                attempt.release(error.retry_after().unwrap_or(5.seconds()));
+            }
+            Err(error) => return Err(ApiError::from(error).into()),
+        }
+
+        Ok(())
+    }
 }
 ```
 
-Tokens never appear in errors, logs or `Debug` output.
+See [running a bot](running.md#broadcasting-from-a-job) for checking the limit with `pace` before sending.
 
 ## Pacing
 

@@ -12,6 +12,7 @@ mod console;
 mod context;
 mod conversation;
 mod edit;
+mod errors;
 mod handler;
 mod keyboard;
 mod menu;
@@ -31,6 +32,7 @@ pub use config::{BotConfig, TelegramConfig};
 pub use context::Context;
 pub use conversation::{Conversation, Ended, Flow, start};
 pub use edit::EditBuilder;
+pub use errors::{ApiError, TelegramError};
 pub use handler::{Handler, IntoHandlerResult, Middleware, Next};
 pub use keyboard::{Button, Keyboard};
 pub use menu::{Menu, MenuButton, MenuFlow, View, action, open};
@@ -44,7 +46,7 @@ pub use testing::SentCall;
 pub mod prelude {
     pub use crate::{
         Bot, Button, CallbackData, Context, Conversation, Ended, Flow, Keyboard, Menu, MenuButton, MenuFlow, Next,
-        Telegram, View, action, open, start,
+        Telegram, TelegramError, View, action, open, start,
     };
     pub use laravel::prelude::Inject;
 }

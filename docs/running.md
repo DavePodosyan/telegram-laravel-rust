@@ -149,13 +149,12 @@ Telegram's flood limit for bot `default` needs a 3s wait, but only 1s of the 10s
 When Telegram itself answers `429` with a `retry_after` that fits the remaining budget, the call waits and is sent again, at most 3 times, with a warning logged each time. Otherwise Telegram's error is returned as it came. Match either the same way as any other [error](sending.md#errors):
 
 ```rust
-use telegram_laravel::api::Error;
+use telegram_laravel::prelude::*;
 
 match telegram.send_message(&params).await {
     Ok(_) => {}
-    Err(Error::Api(response)) if response.error_code == 429 => {
-        let retry_after = response.parameters.and_then(|parameters| parameters.retry_after);
-        tracing::warn!(?retry_after, "Telegram's flood limit refused the message");
+    Err(error) if error.is_rate_limited() => {
+        tracing::warn!(retry_after = ?error.retry_after(), "Telegram's flood limit refused the message");
     }
     Err(error) => return Err(error.into()),
 }

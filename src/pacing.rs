@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::client::{Call, Transport};
 use crate::config::BotConfig;
+use crate::errors::TelegramError;
 
 const OVERALL: Limit = Limit::per_second(30);
 const GROUP: Limit = Limit::per_minute(20);
@@ -270,7 +271,7 @@ impl Transport for PacedTransport {
                 Err(error) => error,
             };
 
-            let Some(wait) = retry_after(&error) else {
+            let Some(wait) = error.retry_after().filter(|_| error.is_rate_limited()) else {
                 return Err(error);
             };
             if retries == MAX_RETRIES || self.spend(&own, wait).is_err() {
@@ -288,17 +289,6 @@ impl Transport for PacedTransport {
 
             self.waiter.wait(wait).await;
         }
-    }
-}
-
-/// How long Telegram asked to wait, for a 429 that says.
-fn retry_after(error: &frankenstein::Error) -> Option<Duration> {
-    match error {
-        frankenstein::Error::Api(response) if response.error_code == 429 => response
-            .parameters
-            .and_then(|parameters| parameters.retry_after)
-            .map(|seconds| Duration::from_secs(seconds.into())),
-        _ => None,
     }
 }
 
