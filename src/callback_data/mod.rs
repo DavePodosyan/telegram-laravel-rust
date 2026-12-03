@@ -1,0 +1,193 @@
+//! Typed button data, written in a compact text format that fits Telegram's 64-byte limit.
+//!
+//! # Format
+//!
+//! A value is its type's [`CallbackData::PREFIX`] followed by its fields, each after a `:`, in
+//! declaration order:
+//!
+//! - A struct writes its fields: `Vote { poll: 7, choice: Choice::Yes }` is `vote:7:Yes`.
+//! - A unit struct is just the prefix: `refresh`.
+//! - An enum writes the variant name, then the variant's fields: `settings:Pick:En`,
+//!   `settings:Back`, `settings:Move:1:-2`.
+//! - Serde renames are respected: a variant renamed to `y` is written `y`.
+//!
+//! Fields may be integers, floats, `bool` (`1` or `0`), `char`, strings, enums without data
+//! (written as the variant name), and `Option` of those. Nested structs, sequences, maps and
+//! enums with data can't be fields; encoding them fails with a hint.
+//!
+//! Inside a field:
+//!
+//! - `None` is an empty field: `p:1::3`.
+//! - `:` is written `\:` and `\` is written `\\`.
+//! - An empty string is written `\0`, so `Some("")` (`\0`) and `None` (empty) stay distinct.
+//!   `\0` only ever stands alone; any other escape fails to decode.
+//!
+//! The whole value must fit in 64 bytes of UTF-8 or encoding fails with a hint giving its size.
+//!
+//! # Keeping old buttons working
+//!
+//! Buttons stay in chats after the type changes. Data written by an older version still decodes
+//! when the only change is new fields at the end marked `#[serde(default)]`. Renaming, reordering,
+//! removing or inserting fields anywhere else makes old buttons fail to decode.
+
+mod de;
+mod ser;
+
+use std::any::type_name;
+use std::fmt;
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+/// The most bytes of callback data Telegram accepts on a button.
+const LIMIT: usize = 64;
+
+/// A value carried by an inline button and handed back, parsed, when the button is pressed.
+///
+/// ```
+/// use serde::{Deserialize, Serialize};
+/// use telegram_laravel::CallbackData;
+///
+/// #[derive(Serialize, Deserialize)]
+/// struct Vote {
+///     poll: u32,
+///     choice: Choice,
+/// }
+///
+/// #[derive(Serialize, Deserialize)]
+/// enum Choice {
+///     Yes,
+///     No,
+/// }
+///
+/// impl CallbackData for Vote {
+///     const PREFIX: &'static str = "vote";
+/// }
+///
+/// let data = telegram_laravel::callback_data::encode(&Vote { poll: 7, choice: Choice::Yes })?;
+///
+/// assert_eq!(data, "vote:7:Yes");
+/// # Ok::<(), laravel::Error>(())
+/// ```
+pub trait CallbackData: Serialize + DeserializeOwned + Send + Sync + 'static {
+    /// Starts every button's data and tells this type's buttons apart from others on the bot.
+    /// Keep it short, non-empty and free of `:`.
+    const PREFIX: &'static str;
+}
+
+/// Writes `value` as button data: its prefix, then its fields separated by `:`.
+pub fn encode<T: CallbackData>(value: &T) -> laravel::Result<String> {
+    check_prefix::<T>()?;
+
+    let fields = ser::to_fields(value).map_err(|error| {
+        laravel::abort_with(
+            500,
+            format!("Can't encode `{}` as callback data: {error}", type_name::<T>()),
+        )
+    })?;
+
+    let mut data = T::PREFIX.to_owned();
+    for field in fields {
+        data.push(':');
+        data.push_str(&field);
+    }
+
+    if data.len() > LIMIT {
+        return Err(laravel::abort_with(
+            500,
+            format!(
+                "`{}` encodes to {} bytes of callback data, over Telegram's {LIMIT}-byte limit. Shorten the prefix and values, or store the details and put their id in the button.",
+                type_name::<T>(),
+                data.len(),
+            ),
+        ));
+    }
+
+    Ok(data)
+}
+
+/// Reads button data written by [`encode`] back into a `T`.
+pub fn decode<T: CallbackData>(data: &str) -> laravel::Result<T> {
+    check_prefix::<T>()?;
+
+    if !matches_prefix(T::PREFIX, data) {
+        return Err(laravel::abort_with(
+            500,
+            format!(
+                "The callback data `{data}` doesn't start with `{}`, the prefix of `{}`. Route it with bot.callback_data::<{}>(..), which only passes data with that prefix.",
+                T::PREFIX,
+                type_name::<T>(),
+                type_name::<T>(),
+            ),
+        ));
+    }
+
+    de::from_fields(&data[T::PREFIX.len()..]).map_err(|error| {
+        laravel::abort_with(
+            500,
+            format!(
+                "The callback data `{data}` doesn't decode as `{}`: {error}. Old buttons stop decoding when fields are renamed, reordered, or added anywhere but the end with #[serde(default)].",
+                type_name::<T>(),
+            ),
+        )
+    })
+}
+
+/// Whether `data` belongs to the type with `prefix`: it is the prefix itself or starts with `prefix:`.
+pub(crate) fn matches_prefix(prefix: &str, data: &str) -> bool {
+    data.strip_prefix(prefix)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
+}
+
+fn check_prefix<T: CallbackData>() -> laravel::Result<()> {
+    if T::PREFIX.is_empty() || T::PREFIX.contains(':') {
+        return Err(laravel::abort_with(
+            500,
+            format!(
+                "The callback data prefix `{}` of `{}` must be non-empty and contain no `:`. Pick a short name such as `vote`.",
+                T::PREFIX,
+                type_name::<T>(),
+            ),
+        ));
+    }
+
+    Ok(())
+}
+
+/// Why a value couldn't be written as, or read from, callback data.
+#[derive(Debug)]
+struct Error(String);
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl serde::ser::Error for Error {
+    fn custom<M: fmt::Display>(message: M) -> Self {
+        Self(message.to_string())
+    }
+}
+
+impl serde::de::Error for Error {
+    fn custom<M: fmt::Display>(message: M) -> Self {
+        Self(message.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::matches_prefix;
+
+    #[test]
+    fn prefixes_match_whole_segments() {
+        assert!(matches_prefix("vote", "vote"));
+        assert!(matches_prefix("vote", "vote:7"));
+        assert!(!matches_prefix("vote", "votes:7"));
+        assert!(!matches_prefix("vote", "vot"));
+        assert!(!matches_prefix("vote", ""));
+    }
+}
