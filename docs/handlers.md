@@ -1,0 +1,128 @@
+# Handlers
+
+A handler is an `async fn` that answers an update. It takes the update's `Context` first, then any services it needs as `Inject<T>`, and returns `laravel::Result<()>`:
+
+```rust
+use laravel::prelude::*;
+use telegram_laravel::Context;
+
+use crate::services::Cards;
+
+pub async fn start(ctx: Context, cards: Inject<Cards>) -> laravel::Result<()> {
+    let user = ctx.from()?;
+    let count = cards.count_for(user.id).await?;
+
+    ctx.reply(format!("Hi <b>{}</b>, you have {count} cards.", user.first_name))
+        .html()
+        .await?;
+
+    Ok(())
+}
+```
+
+Handlers are registered in your route file, as [routing](routing.md) describes.
+
+## Arguments and return types
+
+- The first argument is always `Context`.
+- Up to 8 `Inject<T>` arguments follow. Each is resolved from the container with `laravel::resolve::<T>()` when the handler runs, so register the service with `with_services` or `#[singleton]`, as Laravel Rust's container docs describe. A service that isn't registered fails the update with an error naming its type.
+- The handler returns `laravel::Result<()>`, so `?` works on queries, HTTP calls and the Bot API, or `()` when nothing can fail.
+
+A handler with any other shape doesn't compile, and the error says what a handler may take:
+
+```text
+error[E0277]: `fn(String, Inject<Cards>) -> impl Future<Output = ()> {start}` isn't a Telegram handler
+    = note: a handler takes `Context` first, then up to 8 `Inject<T>` services, and returns `laravel::Result<()>` or `()`; read config with `laravel::config().section::<T>()`
+```
+
+## Configuration
+
+Handlers can't take `Section<T>` arguments yet. Read a configuration section with `laravel::config()` instead:
+
+```rust
+use telegram_laravel::Context;
+
+use crate::config::CardsConfig;
+
+pub async fn limit(ctx: Context) -> laravel::Result<()> {
+    let config = laravel::config();
+    let cards = config.section::<CardsConfig>();
+
+    ctx.reply(format!("You may keep {} cards.", cards.limit)).await?;
+
+    Ok(())
+}
+```
+
+## Context
+
+`Context` is the handler's view of the current update. It's cheap to clone.
+
+| Method | Returns |
+| --- | --- |
+| `ctx.update()` | `&api::updates::Update`, the full update |
+| `ctx.message()` | `Option<&Message>`, for a new message |
+| `ctx.text()` | `Option<&str>`, a message's text or a photo's caption |
+| `ctx.command_args()` | `Option<&str>`, the text after the command (`/start abc` gives `abc`) |
+| `ctx.callback_data()` | `Option<&str>`, the data after the matched prefix |
+| `ctx.from()` | `laravel::Result<&User>`, the sender of a message or callback query |
+| `ctx.chat_id()` | `laravel::Result<i64>`, the chat of a message or of a callback query's message |
+| `ctx.bot_name()` | `&str`, the bot that received the update, such as `"default"` |
+| `ctx.reply(text)` | a reply builder (below) |
+| `ctx.answer_callback()` | a builder for `answerCallbackQuery`, for the current callback query |
+| `ctx.api()` | this bot's full Bot API client |
+| `ctx.set(value)` | stores a typed value for later middleware and the handler |
+| `ctx.get::<T>()` | `laravel::Result<T>`, a value stored with `set` |
+
+`from` and `chat_id` fail for updates that have no sender or chat, and the error names the update's kind. `get` fails when no middleware set a value of that type, and the error names the type. See [middleware](middleware.md) for `set` and `get`.
+
+## Replying
+
+`ctx.reply(text)` returns a builder that sends a message to the update's chat when awaited, and returns the sent `Message`:
+
+```rust
+ctx.reply("Saved!").await?;
+ctx.reply("<b>Card added</b>").html().keyboard(markup).silent().await?;
+```
+
+| Builder method | Effect |
+| --- | --- |
+| `.html()` | parses the text as HTML |
+| `.markdown()` | parses the text as MarkdownV2 |
+| `.keyboard(markup)` | attaches a keyboard |
+| `.silent()` | sends without a notification sound |
+| `.no_preview()` | disables the link preview |
+
+`.keyboard(...)` takes an `InlineKeyboardMarkup`, `ReplyKeyboardMarkup`, `ReplyKeyboardRemove`, `ForceReply` or `ReplyMarkup` directly, without wrapping, through the `IntoReplyMarkup` trait:
+
+```rust
+use telegram_laravel::api::types::{InlineKeyboardButton, InlineKeyboardMarkup};
+
+let markup = InlineKeyboardMarkup::builder()
+    .inline_keyboard(vec![vec![
+        InlineKeyboardButton::builder().text("Show").callback_data("cards:5").build(),
+    ]])
+    .build();
+
+ctx.reply("Your card").keyboard(markup).await?;
+```
+
+`ctx.answer_callback()` answers the current callback query, which stops the button's loading spinner:
+
+```rust
+ctx.answer_callback().text("Deleted").alert().await?;
+```
+
+`.text(...)` shows a notification and `.alert()` shows it as an alert. Calling `answer_callback` for an update that isn't a callback query fails.
+
+## Anything else
+
+Every other Bot API method goes through `ctx.api()`, with frankenstein's parameter types under `telegram_laravel::api`:
+
+```rust
+use telegram_laravel::api::AsyncTelegramApi;
+use telegram_laravel::api::methods::SendPhotoParams;
+
+let params = SendPhotoParams::builder().chat_id(ctx.chat_id()?).photo(url).build();
+ctx.api().send_photo(&params).await?;
+```
