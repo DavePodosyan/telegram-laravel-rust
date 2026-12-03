@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use frankenstein::response::ErrorResponse;
@@ -248,6 +248,15 @@ impl FakeState {
         Value::Array(updates)
     }
 
+    pub(crate) fn sent_methods(&self) -> Vec<String> {
+        self.sent
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|call| call.method.clone())
+            .collect()
+    }
+
     /// The recorded calls to `method`, for one bot or all of them.
     fn calls(&self, bot: Option<&str>, method: &str) -> Vec<SentCall> {
         self.sent
@@ -365,7 +374,9 @@ impl FakeState {
 
         match method {
             "getUpdates" => return Ok(self.updates(bot, &call.params)),
-            "getWebhookInfo" => return Ok(json!({ "url": "" })),
+            "getWebhookInfo" => {
+                return Ok(json!({ "url": "", "has_custom_certificate": false, "pending_update_count": 0 }));
+            }
             _ => {}
         }
 
@@ -606,6 +617,14 @@ impl Transport for FakeTransport {
         }
 
         let result = self.state.result(bot, &call)?;
+
+        // Like Telegram, an empty getUpdates waits out its long-poll timeout, so pollers can't spin.
+        if call.method == "getUpdates"
+            && result.as_array().is_some_and(Vec::is_empty)
+            && let Some(timeout) = call.params["timeout"].as_u64().filter(|timeout| *timeout > 0)
+        {
+            tokio::time::sleep(Duration::from_secs(timeout)).await;
+        }
 
         Ok(json!({ "ok": true, "result": result }))
     }

@@ -12,7 +12,7 @@ use laravel::task;
 use serde_json::Value;
 use tokio::sync::watch;
 
-use crate::client::describe;
+use crate::client::{describe, mask_token};
 use crate::config::env_prefix;
 use crate::conversation::{ConversationKey, is_busy};
 use crate::pipeline::{self, Outcome};
@@ -194,6 +194,8 @@ async fn check_webhook(console: &mut Console, client: &Client, delete: bool) -> 
     if url.is_empty() {
         return Ok(());
     }
+
+    let url = mask_token(url);
 
     if !delete {
         return Err(format!(

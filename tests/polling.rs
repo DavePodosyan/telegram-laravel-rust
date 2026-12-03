@@ -9,6 +9,7 @@ use laravel::console::Signal;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use telegram_laravel::testing::__conversation::ConversationKey;
+use telegram_laravel::testing::__sent_methods;
 use telegram_laravel::testing::prelude::*;
 use telegram_laravel::{Bot, Context, Conversation, Flow, TelegramServiceProvider};
 
@@ -129,10 +130,39 @@ async fn delete_webhook_flag_removes_it_first(app: Application) {
     app.command("telegram:run --once --delete-webhook")
         .await
         .assert_successful()
-        .assert_error_output_contains("https://x/y");
+        .assert_error_output_contains("https://x/y")
+        .assert_error_output_contains("pending updates are kept");
 
     telegram.assert_sent("deleteWebhook", |p| p["drop_pending_updates"] != true);
-    telegram.assert_sent_times("getUpdates", 1);
+    let methods = __sent_methods(&telegram);
+    assert_eq!(methods, ["getWebhookInfo", "deleteWebhook", "getUpdates"]);
+}
+
+#[laravel::test(app = app)]
+async fn webhook_urls_hide_tokens(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+    telegram.respond(
+        "getWebhookInfo",
+        json!({"url": "https://x/bot123456:ABCdefGHIjklMNOpqrSTUvwxYZ0123456789/hook"}),
+    );
+
+    app.command("telegram:run --once")
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains("https://x/bot<token>/hook")
+        .assert_error_output_missing("ABCdefGHIjklMNOpqrSTUvwxYZ0123456789");
+}
+
+#[laravel::test(app = app)]
+async fn an_empty_queue_waits_out_the_long_poll(app: Application) {
+    tokio::time::pause();
+    let telegram = app.swap(Telegram::fake());
+    let started = tokio::time::Instant::now();
+
+    let _ = tokio::time::timeout(Duration::from_secs(45), app.command("telegram:run").into_future()).await;
+
+    assert!(started.elapsed() >= Duration::from_secs(45));
+    telegram.assert_sent_times("getUpdates", 2);
 }
 
 #[laravel::test(app = app)]

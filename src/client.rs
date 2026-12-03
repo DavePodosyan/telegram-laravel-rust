@@ -45,17 +45,23 @@ impl HttpTransport {
 #[async_trait]
 impl Transport for HttpTransport {
     async fn call(&self, _bot: &str, call: Call) -> Result<Value, frankenstein::Error> {
-        if call.files.is_empty() {
-            return self.bot.request(&call.method, Some(call.params)).await;
-        }
+        let result = if call.files.is_empty() {
+            self.bot.request(&call.method, Some(call.params)).await
+        } else {
+            let files = call
+                .files
+                .iter()
+                .map(|(name, path)| (name.as_str(), path.clone()))
+                .collect();
 
-        let files = call
-            .files
-            .iter()
-            .map(|(name, path)| (name.as_str(), path.clone()))
-            .collect();
+            self.bot.request_with_form_data(&call.method, call.params, files).await
+        };
 
-        self.bot.request_with_form_data(&call.method, call.params, files).await
+        // Request URLs carry the token, so they must never reach an error message or a log.
+        result.map_err(|error| match error {
+            frankenstein::Error::HttpReqwest(http) => frankenstein::Error::HttpReqwest(http.without_url()),
+            error => error,
+        })
     }
 }
 
@@ -77,17 +83,53 @@ impl Transport for UnavailableTransport {
     }
 }
 
-/// The text to show for a failed request: Telegram's description for API errors, not their `Debug`
-/// form. Request URLs are left out, since they carry the bot's token.
+/// The text to show for a failed request: Telegram's description for API errors, not their `Debug` form.
 pub(crate) fn describe(error: &frankenstein::Error) -> String {
     match error {
         frankenstein::Error::Api(response) => response.description.clone(),
-        frankenstein::Error::HttpReqwest(http) => match http.url() {
-            Some(url) => error.to_string().replace(url.as_str(), "the Bot API"),
-            None => error.to_string(),
-        },
         error => error.to_string(),
     }
+}
+
+/// `text` with anything shaped like a bot token, `123456:ABC…`, replaced by `<token>`, for
+/// printing URLs that might carry one.
+pub(crate) fn mask_token(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut masked = String::with_capacity(text.len());
+    let mut copied = 0;
+    let mut index = 0;
+
+    while index < bytes.len() {
+        let starts_number = bytes[index].is_ascii_digit() && (index == 0 || !bytes[index - 1].is_ascii_digit());
+
+        if let Some(end) = starts_number.then(|| token_end(bytes, index)).flatten() {
+            masked.push_str(&text[copied..index]);
+            masked.push_str("<token>");
+            copied = end;
+            index = end;
+        } else {
+            index += 1;
+        }
+    }
+
+    masked.push_str(&text[copied..]);
+    masked
+}
+
+/// Where the token starting at `start` ends: digits, `:`, then at least 30 of `[A-Za-z0-9_-]`.
+fn token_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let run = |from: usize, accept: fn(u8) -> bool| bytes[from..].iter().take_while(|byte| accept(**byte)).count();
+
+    let colon = start + run(start, |byte| byte.is_ascii_digit());
+    if bytes.get(colon) != Some(&b':') {
+        return None;
+    }
+
+    let secret = run(colon + 1, |byte| {
+        byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'
+    });
+
+    (secret >= 30).then_some(colon + 1 + secret)
 }
 
 pub(crate) fn api_error(description: &str) -> frankenstein::Error {
@@ -237,5 +279,46 @@ impl AsyncTelegramApi for Client {
         let files = files.into_iter().map(|(name, path)| (name.to_owned(), path)).collect();
 
         self.send(method, encode(&params)?, files).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TOKEN: &str = "123456:ABCdefGHIjklMNOpqrSTUvwxYZ0123456789";
+
+    #[tokio::test]
+    async fn network_errors_leave_out_the_token() {
+        let transport = HttpTransport {
+            bot: ReqwestBot::new_url(format!("http://127.0.0.1:1/bot{TOKEN}")),
+        };
+        let call = Call {
+            method: "getMe".to_owned(),
+            params: Value::Object(Default::default()),
+            files: Vec::new(),
+            internal: false,
+        };
+
+        let error = transport.call("default", call).await.unwrap_err();
+
+        assert!(matches!(error, frankenstein::Error::HttpReqwest(_)));
+        assert!(!error.to_string().contains(TOKEN), "{error}");
+        assert!(!format!("{error:?}").contains(TOKEN), "{error:?}");
+        assert!(!laravel::Error::from(error).to_string().contains(TOKEN));
+    }
+
+    #[test]
+    fn tokens_are_masked() {
+        assert_eq!(
+            mask_token(&format!("https://example.com/bot{TOKEN}/hook?x=1")),
+            "https://example.com/bot<token>/hook?x=1"
+        );
+        assert_eq!(mask_token(&format!("{TOKEN} and {TOKEN}")), "<token> and <token>");
+        assert_eq!(
+            mask_token("https://example.com/api/telegram/default/webhook"),
+            "https://example.com/api/telegram/default/webhook"
+        );
+        assert_eq!(mask_token("12:short"), "12:short");
     }
 }
