@@ -99,7 +99,7 @@ Telegram allows 64 bytes of callback data. A value that encodes to more fails wi
 
 ### Unsupported serde attributes
 
-Fields are matched by position, not by name, so attributes that change which fields are written, or which names are read, can't be used: `#[serde(alias)]`, `#[serde(skip_serializing)]`, `#[serde(skip_serializing_if)]` and `#[serde(flatten)]`. Every value is decoded again as it's encoded, so these fail with a hint the first time a button is built, in tests too, instead of when someone taps it. `skip_serializing_if` fails as soon as it skips a field. `#[serde(rename)]`, `#[serde(skip)]` and `#[serde(default)]` work.
+Fields are matched by position, not by name, so attributes that change which fields are written, or which names are read, can't be used: `#[serde(alias)]`, `#[serde(skip_serializing)]`, `#[serde(skip_serializing_if)]` and `#[serde(flatten)]`. Every value is decoded again as it's encoded, so these fail with a hint when `encode` runs or the reply or edit carrying the button is sent, in tests too, instead of when someone taps it. Building the button itself still succeeds, as [keyboards](#keyboards) describes. `skip_serializing_if` fails as soon as it skips a field. `#[serde(rename)]`, `#[serde(skip)]` and `#[serde(default)]` work.
 
 ## Changing a type
 

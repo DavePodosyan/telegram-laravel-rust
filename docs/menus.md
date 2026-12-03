@@ -59,6 +59,11 @@ impl Menu for Settings {
     type Action = SettingsAction;
 
     fn render(&self) -> View<SettingsAction> {
+        let pick = |lang: Lang| {
+            let mark = if lang == self.lang { "✓ " } else { "" };
+            action(format!("{mark}{}", lang.name()), SettingsAction::Pick(lang))
+        };
+
         match self.screen {
             Screen::Main => View::new(format!(
                 "Language: {}\nNotifications: {}",
@@ -69,10 +74,7 @@ impl Menu for Settings {
             .row([action("Notifications", SettingsAction::ToggleNotifications)])
             .row([action("Done", SettingsAction::Done)]),
             Screen::Languages => View::new("Pick a language")
-                .row([
-                    action("English", SettingsAction::Pick(Lang::En)),
-                    action("Deutsch", SettingsAction::Pick(Lang::De)),
-                ])
+                .row([pick(Lang::En), pick(Lang::De)])
                 .row([action("Back", SettingsAction::Back)]),
         }
     }
@@ -80,7 +82,10 @@ impl Menu for Settings {
     async fn tap(&mut self, _ctx: Context, action: SettingsAction) -> laravel::Result<MenuFlow> {
         match action {
             SettingsAction::Languages => self.screen = Screen::Languages,
-            SettingsAction::Pick(lang) => self.lang = lang,
+            SettingsAction::Pick(lang) => {
+                self.lang = lang;
+                self.screen = Screen::Main;
+            }
             SettingsAction::ToggleNotifications => self.notifications = !self.notifications,
             SettingsAction::Back => self.screen = Screen::Main,
             SettingsAction::Done => return Ok(MenuFlow::Close),
@@ -93,7 +98,7 @@ impl Menu for Settings {
 
 The struct must be `Serialize` and `Deserialize`. Its fields are the state, and the screen being shown is one of them.
 
-- `render` draws the current state: the text, and rows of buttons.
+- `render` draws the current state: the text, and rows of buttons. Picking a language marks the current one with "✓ " and returns to the main screen.
 - `tap` runs when the person taps one of the menu's buttons, with the button's action, and returns what happens next.
 - `Action` is the [typed button data](buttons.md) the menu's buttons carry, usually an enum. Its `PREFIX` belongs to the menu on the bot.
 
@@ -170,15 +175,15 @@ An error in `tap` leaves the state and the message as they were, and is handled 
 
 ### Whose menu it is
 
-A menu belongs to the person who opened it: the sender of the update that called `ctx.open`. A tap from anyone else, such as another member of a group, is answered with "This isn't your menu." and changes nothing.
+A menu belongs to the person who opened it: the sender of the update that called `ctx.open`. A tap from anyone else, such as another member of a group, is answered with "This isn't your menu." and changes nothing, even when its data doesn't decode: the state, the message and the clock stay as they were.
 
 ### Expired menus
 
-A menu that gets no tap for `TIMEOUT` is forgotten, and every tap restarts its clock. A tap on a menu whose state is gone, because it expired or was closed elsewhere, is answered with "This menu has expired." and the message's buttons are removed.
+A menu that gets no tap for `TIMEOUT` is forgotten. Only an owner's tap that returns `MenuFlow::Stay` saves the state, and so restarts the clock; a tap from someone else, a failing tap or one blocked by middleware doesn't. A tap on a menu whose state is gone, because it expired or was closed elsewhere, is answered with "This menu has expired." and the message's buttons are removed.
 
 The same happens, with a warning in the log, when the saved state no longer fits: it was saved by a menu that is no longer registered under that `NAME`, or a deploy changed the struct so the JSON no longer deserializes. The stale state is deleted. To keep open menus across a change, add fields with `#[serde(default)]` and avoid renaming or removing the ones in use.
 
-A tap whose data has the menu's prefix but doesn't decode as its action, such as an old button left after the action type changed, expires the menu too: it's answered "This menu has expired.", its buttons are removed and its state is deleted. It never reaches the routes. See [changing a type](buttons.md#changing-a-type) for the changes that keep old buttons decoding.
+An owner's tap whose data has the menu's prefix but doesn't decode as its action, such as an old button left after the action type changed, expires the menu too: it's answered "This menu has expired.", its buttons are removed and its state is deleted. It never reaches the routes. See [changing a type](buttons.md#changing-a-type) for the changes that keep old buttons decoding.
 
 ## Menus and conversations
 
@@ -256,6 +261,7 @@ async fn settings_switch_the_language(app: Application) {
     telegram.assert_sent("editMessageText", |p| p["text"] == "Pick a language");
 
     app.telegram().tap(SettingsAction::Pick(Lang::De)).await;
+    telegram.assert_sent("editMessageText", |p| p["text"].as_str().unwrap().starts_with("Language: Deutsch"));
 
     let settings = app.telegram().menu::<Settings>().await.expect("the menu is open");
     assert!(settings.lang == Lang::De);
@@ -273,6 +279,20 @@ app.telegram().tap(SettingsAction::ToggleNotifications).await;
 assert!(app.telegram().menu::<Settings>().await.is_none());
 ```
 
-Travel past `TIMEOUT` with `app.travel(61.minutes())` to test expiry. See [testing](testing.md#buttons-and-menus).
+Travel past `TIMEOUT` with `app.travel(61.minutes())` to test expiry.
+
+`render` is a plain function, so a unit test can check a screen without the fake. `view.text()` returns the text, and `view.rows()` the buttons row by row as (label, data) pairs, where data is the encoded callback data or the URL:
+
+```rust
+#[test]
+fn the_current_language_is_marked() {
+    let view = Settings { lang: Lang::De, screen: Screen::Languages, ..Default::default() }.render();
+
+    assert_eq!(view.text(), "Pick a language");
+    assert_eq!(view.rows().unwrap()[0], [("English", "settings:Pick:En"), ("✓ Deutsch", "settings:Pick:De")]);
+}
+```
+
+`rows()` fails with the same reason a send would when a button's value can't be encoded. See [testing](testing.md#buttons-and-menus).
 
 See also [buttons](buttons.md), [conversations](conversations.md) and [routing](routing.md).
