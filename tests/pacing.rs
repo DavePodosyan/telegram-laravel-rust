@@ -17,28 +17,80 @@ use telegram_laravel::api::methods::{EditMessageTextParams, SendMessageParams, S
 use telegram_laravel::api::types::ChatId;
 use telegram_laravel::{Bot, Client, Context, TelegramServiceProvider};
 
-static BURST: Mutex<Vec<Option<u64>>> = Mutex::new(Vec::new());
+/// Each send's outcome in a handler: `None` when it went out, else the error's code and text.
+#[derive(Default)]
+struct Sends(Mutex<Vec<Option<(u64, String)>>>);
+
+impl Sends {
+    async fn record(result: Result<(), telegram_laravel::api::Error>) -> laravel::Result<()> {
+        let outcome = result.err().map(|error| {
+            let response = api_error(&error);
+
+            (response.error_code, response.description.clone())
+        });
+        laravel::resolve::<Sends>().await?.0.lock().unwrap().push(outcome);
+
+        Ok(())
+    }
+
+    async fn all() -> Vec<Option<(u64, String)>> {
+        laravel::resolve::<Sends>().await.unwrap().0.lock().unwrap().clone()
+    }
+
+    async fn codes() -> Vec<Option<u64>> {
+        Self::all()
+            .await
+            .into_iter()
+            .map(|outcome| outcome.map(|(code, _)| code))
+            .collect()
+    }
+}
+
+/// Lets a handler move the test application's clock, as time spent on its own work would.
+struct Traveler(Application);
+
+async fn travel(duration: Duration) -> laravel::Result<()> {
+    laravel::resolve::<Traveler>().await?.0.travel(duration);
+
+    Ok(())
+}
 
 async fn burst(ctx: Context) -> laravel::Result<()> {
     for _ in 0..8 {
-        let result = send(ctx.api(), ctx.chat_id().unwrap()).await;
-
-        BURST
-            .lock()
-            .unwrap()
-            .push(result.err().map(|error| api_error(&error).error_code));
+        Sends::record(send(ctx.api(), ctx.chat_id().unwrap()).await).await?;
     }
 
     Ok(())
 }
 
+async fn late_group(ctx: Context) -> laravel::Result<()> {
+    travel(Duration::from_secs(20)).await?;
+
+    for _ in 0..22 {
+        Sends::record(send(ctx.api(), -100).await).await?;
+    }
+
+    Ok(())
+}
+
+async fn late_retry(ctx: Context) -> laravel::Result<()> {
+    travel(Duration::from_secs(20)).await?;
+
+    Sends::record(send(ctx.api(), ctx.chat_id().unwrap()).await).await
+}
+
 fn routes(bot: &mut Bot) {
     bot.command("burst", burst);
+    bot.command("late_group", late_group);
+    bot.command("late_retry", late_retry);
 }
 
 fn build(envs: &[(&str, &str)]) -> Application {
     configure(TelegramServiceProvider::routes(routes))
         .with_envs(envs.iter().copied())
+        .with_services(|app| {
+            app.instance(Sends::default());
+        })
         .create()
 }
 
@@ -214,13 +266,7 @@ async fn over_budget_returns_a_429(app: Application) {
     telegram.assert_sent_times("sendMessage", 25);
 }
 
-#[laravel::test(app = shared_budget)]
-async fn budget_is_shared_within_an_update(app: Application) {
-    let telegram = app.swap(Telegram::fake().paced(&app));
-
-    app.telegram().text("/burst").await.assert_ok();
-
-    let results = BURST.lock().unwrap().clone();
+fn assert_burst_shared_one_budget(telegram: &Telegram, results: &[Option<u64>]) {
     assert!(
         total(&telegram.waits()) <= Duration::from_secs(3),
         "{:?}",
@@ -232,6 +278,62 @@ async fn budget_is_shared_within_an_update(app: Application) {
         results.iter().filter(|result| result.is_some()).count() >= 2,
         "{results:?}"
     );
+}
+
+#[laravel::test(app = shared_budget)]
+async fn budget_is_shared_within_an_update(app: Application) {
+    let telegram = app.swap(Telegram::fake().paced(&app));
+
+    app.telegram().text("/burst").await.assert_ok();
+
+    assert_burst_shared_one_budget(&telegram, &Sends::codes().await);
+}
+
+#[laravel::test(app = shared_budget)]
+async fn budget_is_shared_within_a_polled_update(app: Application) {
+    let telegram = app.swap(Telegram::fake().paced(&app));
+    app.telegram().text("/burst").enqueue().await;
+
+    app.command("telegram:run --once").await.assert_successful();
+
+    assert_burst_shared_one_budget(&telegram, &Sends::codes().await);
+}
+
+#[laravel::test(app = app)]
+async fn pacing_stops_at_the_update_deadline(app: Application) {
+    let telegram = app.swap(Telegram::fake().paced(&app));
+    app.swap(Traveler(app.clone()));
+
+    app.telegram().text("/late_group").await.assert_ok();
+
+    let results = Sends::all().await;
+    assert_eq!(results.len(), 22, "{results:?}");
+    assert!(results[..21].iter().all(Option::is_none), "{results:?}");
+    let (code, description) = results[21].clone().expect("the 22nd send is refused");
+    assert_eq!(code, 429);
+    assert!(
+        description.contains("needs a 3s wait, but only 2s of the 10s budget is left"),
+        "{description}"
+    );
+    assert!(
+        total(&telegram.waits()) < Duration::from_secs(5),
+        "{:?}",
+        telegram.waits()
+    );
+    telegram.assert_sent_times("sendMessage", 21);
+}
+
+#[laravel::test(app = app)]
+async fn retries_stop_at_the_update_deadline(app: Application) {
+    let telegram = app.swap(Telegram::fake().paced(&app));
+    app.swap(Traveler(app.clone()));
+    telegram.fail_with_retry_after("sendMessage", 7, 1);
+
+    app.telegram().text("/late_retry").await.assert_ok();
+
+    assert_eq!(Sends::codes().await, [Some(429)]);
+    assert!(telegram.waits().is_empty(), "{:?}", telegram.waits());
+    telegram.assert_sent_times("sendMessage", 1);
 }
 
 #[laravel::test(app = app)]

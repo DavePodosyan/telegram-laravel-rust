@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use frankenstein::response::{ErrorResponse, ResponseParameters};
 use frankenstein::types::ChatId;
 use laravel::rate_limit::{self, Limit, TooManyAttempts};
-use laravel::time::ToSpan;
+use laravel::time::{Timestamp, ToSpan};
 use serde_json::Value;
 
 use crate::client::{Call, Transport};
@@ -15,6 +15,10 @@ use crate::config::BotConfig;
 const OVERALL: Limit = Limit::per_second(30);
 const GROUP: Limit = Limit::per_minute(20);
 const MAX_RETRIES: u32 = 3;
+
+/// How long after an update starts its waits must end: under the webhook route's 30 s timeout,
+/// with room for the reply, however long it waited for the person's lock.
+const UPDATE_DEADLINE: Duration = Duration::from_secs(25);
 
 /// How the pacer waits: asleep in production, or by moving the test application's clock in the
 /// paced fake.
@@ -40,19 +44,27 @@ tokio::task_local! {
 #[derive(Default)]
 pub(crate) struct Budget {
     spent: Mutex<Duration>,
+    /// When the update started, on the application's clock.
+    started: Option<Timestamp>,
 }
 
 impl Budget {
-    /// Runs `f` with one budget for every paced wait and 429 retry its calls make.
+    /// Runs `f` as one update: its paced waits and 429 retries share one budget, and end by
+    /// [`UPDATE_DEADLINE`] after it started.
     pub(crate) async fn scope<F: Future>(f: F) -> F::Output {
-        BUDGET.scope(Self::default(), f).await
+        let budget = Self {
+            spent: Mutex::default(),
+            started: clock(),
+        };
+
+        BUDGET.scope(budget, f).await
     }
 
-    /// Spends `wait` when it fits within `max_wait` with what's already spent, or else returns
-    /// what's left.
+    /// Spends `wait` when it fits within `max_wait` with what's already spent, and before the
+    /// update's deadline, or else returns what's left.
     fn spend(&self, wait: Duration, max_wait: Duration) -> Result<(), Duration> {
         let mut spent = self.spent.lock().unwrap();
-        let left = max_wait.saturating_sub(*spent);
+        let left = max_wait.saturating_sub(*spent).min(self.until_deadline());
 
         if wait > left {
             return Err(left);
@@ -61,6 +73,20 @@ impl Budget {
         *spent += wait;
         Ok(())
     }
+
+    fn until_deadline(&self) -> Duration {
+        let (Some(started), Some(now)) = (self.started, clock()) else {
+            return Duration::MAX;
+        };
+        let elapsed = Duration::try_from(now.duration_since(started)).unwrap_or(Duration::ZERO);
+
+        UPDATE_DEADLINE.saturating_sub(elapsed)
+    }
+}
+
+/// The application's time, which tests can freeze and move, when there is an application.
+fn clock() -> Option<Timestamp> {
+    laravel::context::Context::current().map(|_| laravel::now().timestamp())
 }
 
 /// A chat, as Telegram's flood limits see it.
@@ -120,8 +146,9 @@ fn overall_key(bot: &str) -> String {
 }
 
 /// Whether a method creates messages, and so counts toward its chat's limit as well as the bot's.
+/// Drafts update a message rather than create one.
 fn sends(method: &str) -> bool {
-    (method.starts_with("send") && method != "sendChatAction")
+    (method.starts_with("send") && method != "sendChatAction" && !method.ends_with("Draft"))
         || matches!(
             method,
             "copyMessage" | "copyMessages" | "forwardMessage" | "forwardMessages"
@@ -310,7 +337,14 @@ mod tests {
         ] {
             assert!(sends(method), "{method}");
         }
-        for method in ["sendChatAction", "editMessageText", "deleteMessage", "getChat"] {
+        for method in [
+            "sendChatAction",
+            "sendMessageDraft",
+            "sendRichMessageDraft",
+            "editMessageText",
+            "deleteMessage",
+            "getChat",
+        ] {
             assert!(!sends(method), "{method}");
         }
     }

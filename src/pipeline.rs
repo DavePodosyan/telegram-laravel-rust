@@ -64,7 +64,8 @@ pub(crate) async fn handle(routes: &Bot, ctx: Context) -> Outcome {
 }
 
 /// Runs one update's work with a single wait budget, so its paced waits and 429 retries together
-/// stay within the bot's `max_wait` and a webhook reply stays well inside the route timeout.
+/// stay within the bot's `max_wait` and end 25 s after the update started, keeping a webhook reply
+/// inside the route timeout.
 pub(crate) async fn within_update<F: Future>(f: F) -> F::Output {
     Budget::scope(f).await
 }
