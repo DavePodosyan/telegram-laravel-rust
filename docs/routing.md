@@ -47,7 +47,17 @@ Each method returns the `Route`, so you can chain `.when(...)` onto it.
 - Text that starts with `/` and isn't addressed to another bot is a command, so `bot.message(h)` doesn't see `/unknown`. Register a `fallback` to answer unknown commands.
 - `ctx.command_args()` is the text after the command word, trimmed. It is `None` when nothing follows, so `/start`, `/start   ` and `/start@this_bot` have no arguments, and `/start a b` has `a b`. The arguments may start on the next line.
 - A `callback` route matches when the query's data starts with the prefix, and `ctx.callback_data()` is the rest, which can be an empty string. A callback query without data never matches. An empty prefix, `callback("", h)`, matches every callback query that has data.
-- `update` and `fallback` match anything.
+- `update` and `fallback` match anything, including updates that have no sender or no chat, such as channel posts, anonymous poll answers or reaction counts. Middleware that runs before them, such as middleware registered at the top of the route file, should tolerate that instead of failing with `ctx.from()?`:
+
+```rust
+pub async fn remember_user(ctx: Context, next: Next) -> laravel::Result<()> {
+    if let Ok(user) = ctx.from() {
+        ctx.set(DemoUser { name: user.first_name.clone() });
+    }
+
+    next.run(ctx).await
+}
+```
 
 ## Order
 

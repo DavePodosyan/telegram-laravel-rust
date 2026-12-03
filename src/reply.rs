@@ -44,6 +44,7 @@ into_reply_markup!(
 );
 
 /// A `sendMessage` to the update's chat, sent when awaited.
+#[must_use = "a reply is sent only when awaited"]
 pub struct ReplyBuilder {
     ctx: Context,
     text: String,
@@ -100,6 +101,7 @@ impl IntoFuture for ReplyBuilder {
         Box::pin(async move {
             let params = SendMessageParams::builder()
                 .chat_id(self.ctx.chat_id()?)
+                .maybe_message_thread_id(self.ctx.topic_id())
                 .text(self.text)
                 .maybe_parse_mode(self.parse_mode)
                 .maybe_reply_markup(self.keyboard)
@@ -119,6 +121,7 @@ impl IntoFuture for ReplyBuilder {
 }
 
 /// An `answerCallbackQuery` for the update's callback query, sent when awaited.
+#[must_use = "a callback query is answered only when awaited"]
 pub struct AnswerCallbackBuilder {
     ctx: Context,
     text: Option<String>,

@@ -73,39 +73,70 @@ impl Context {
         self.0.callback_data.as_deref()
     }
 
-    /// The sender of a message or callback query.
+    /// The user behind the update: a message's sender, or the user who pressed, queried, paid, joined, voted or reacted.
     pub fn from(&self) -> laravel::Result<&User> {
-        match &self.0.update.content {
-            UpdateContent::Message(message)
-            | UpdateContent::EditedMessage(message)
-            | UpdateContent::ChannelPost(message)
-            | UpdateContent::EditedChannelPost(message)
-            | UpdateContent::BusinessMessage(message)
-            | UpdateContent::EditedBusinessMessage(message)
-            | UpdateContent::GuestMessage(message) => message.from.as_deref(),
+        let content = &self.0.update.content;
+
+        match content {
             UpdateContent::CallbackQuery(query) => Some(&query.from),
-            _ => None,
+            UpdateContent::InlineQuery(query) => Some(&query.from),
+            UpdateContent::ChosenInlineResult(result) => Some(&result.from),
+            UpdateContent::WidgetQuery(query) => Some(&query.from),
+            UpdateContent::SharedWidgetQuery(query) => Some(&query.from),
+            UpdateContent::ShippingQuery(query) => Some(&query.from),
+            UpdateContent::PreCheckoutQuery(query) => Some(&query.from),
+            UpdateContent::PurchasedPaidMedia(purchase) => Some(&purchase.from),
+            UpdateContent::MyChatMember(member) | UpdateContent::ChatMember(member) => Some(&member.from),
+            UpdateContent::ChatJoinRequest(request) => Some(&request.from),
+            UpdateContent::PollAnswer(answer) => answer.user.as_deref(),
+            UpdateContent::MessageReaction(reaction) => reaction.user.as_ref(),
+            UpdateContent::BusinessConnection(connection) => Some(&connection.user),
+            UpdateContent::ManagedBot(managed) => Some(&managed.user),
+            UpdateContent::Subscription(subscription) => Some(&subscription.user),
+            content => incoming_message(content).and_then(|message| message.from.as_deref()),
         }
         .ok_or_else(|| self.missing("has no sender", "ctx.from()"))
     }
 
-    /// The chat of a message, or of the message a callback query's button belongs to.
+    /// The chat the update happened in, such as a message's chat or the chat of a callback query's message.
     pub fn chat_id(&self) -> laravel::Result<i64> {
-        match &self.0.update.content {
-            UpdateContent::Message(message)
-            | UpdateContent::EditedMessage(message)
-            | UpdateContent::ChannelPost(message)
-            | UpdateContent::EditedChannelPost(message)
-            | UpdateContent::BusinessMessage(message)
-            | UpdateContent::EditedBusinessMessage(message)
-            | UpdateContent::GuestMessage(message) => Some(message.chat.id),
+        let content = &self.0.update.content;
+
+        match content {
             UpdateContent::CallbackQuery(query) => query.message.as_ref().map(|message| match message {
                 MaybeInaccessibleMessage::Message(message) => message.chat.id,
                 MaybeInaccessibleMessage::InaccessibleMessage(message) => message.chat.id,
             }),
-            _ => None,
+            UpdateContent::WidgetQuery(query) => query.chat.as_ref().map(|chat| chat.id),
+            UpdateContent::MyChatMember(member) | UpdateContent::ChatMember(member) => Some(member.chat.id),
+            UpdateContent::ChatJoinRequest(request) => Some(request.chat.id),
+            UpdateContent::MessageReaction(reaction) => Some(reaction.chat.id),
+            UpdateContent::MessageReactionCount(count) => Some(count.chat.id),
+            UpdateContent::ChatBoost(boost) => Some(boost.chat.id),
+            UpdateContent::RemovedChatBoost(boost) => Some(boost.chat.id),
+            UpdateContent::DeletedBusinessMessages(deleted) => Some(deleted.chat.id),
+            UpdateContent::StoppedMessageGeneration(stopped) => Some(stopped.chat.id),
+            content => incoming_message(content).map(|message| message.chat.id),
         }
         .ok_or_else(|| self.missing("has no chat", "ctx.chat_id()"))
+    }
+
+    /// The topic to reply in: the forum topic of the update's message, if it was sent in one.
+    pub(crate) fn topic_id(&self) -> Option<i32> {
+        let content = &self.0.update.content;
+        let message = match content {
+            UpdateContent::CallbackQuery(query) => match &query.message {
+                Some(MaybeInaccessibleMessage::Message(message)) => Some(message.as_ref()),
+                _ => None,
+            },
+            content => incoming_message(content),
+        }?;
+
+        message
+            .is_topic_message
+            .unwrap_or(false)
+            .then_some(message.message_thread_id)
+            .flatten()
     }
 
     /// The name of the bot that received this update.
@@ -167,5 +198,19 @@ impl Context {
             .ok()
             .and_then(|content| content.as_object()?.keys().next().cloned())
             .unwrap_or_else(|| "unknown".to_owned())
+    }
+}
+
+/// The message an update carries, for every kind that is a message.
+fn incoming_message(content: &UpdateContent) -> Option<&Message> {
+    match content {
+        UpdateContent::Message(message)
+        | UpdateContent::EditedMessage(message)
+        | UpdateContent::ChannelPost(message)
+        | UpdateContent::EditedChannelPost(message)
+        | UpdateContent::BusinessMessage(message)
+        | UpdateContent::EditedBusinessMessage(message)
+        | UpdateContent::GuestMessage(message) => Some(message),
+        _ => None,
     }
 }

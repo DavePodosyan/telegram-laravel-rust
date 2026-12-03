@@ -63,8 +63,8 @@ pub async fn limit(ctx: Context) -> laravel::Result<()> {
 | `ctx.text()` | `Option<&str>`, the text, or else the caption, of a new message (`Update.message`). It is `None` for edited messages, channel posts and other updates |
 | `ctx.command_args()` | `Option<&str>`, the text after the command (`/start abc` gives `abc`) |
 | `ctx.callback_data()` | `Option<&str>`, the data after the matched prefix |
-| `ctx.from()` | `laravel::Result<&User>`, the sender of a message or callback query |
-| `ctx.chat_id()` | `laravel::Result<i64>`, the chat of a message or of a callback query's message |
+| `ctx.from()` | `laravel::Result<&User>`, the user behind the update (see below) |
+| `ctx.chat_id()` | `laravel::Result<i64>`, the chat the update happened in (see below) |
 | `ctx.bot_name()` | `&str`, the bot that received the update, such as `"default"` |
 | `ctx.reply(text)` | a reply builder (below) |
 | `ctx.answer_callback()` | a builder for `answerCallbackQuery`, for the current callback query |
@@ -72,11 +72,15 @@ pub async fn limit(ctx: Context) -> laravel::Result<()> {
 | `ctx.set(value)` | stores a typed value for later middleware and the handler |
 | `ctx.get::<T>()` | `laravel::Result<T>`, a value stored with `set` |
 
-`from` and `chat_id` fail for updates that have no sender or chat, and the error names the update's kind. `get` fails when no middleware set a value of that type, and the error names the type. See [middleware](middleware.md) for `set` and `get`.
+`from` returns the sender of every message kind (new, edited, channel and business messages), and the user of a callback query, inline query, chosen inline result, widget query, shipping query, pre-checkout query, paid media purchase, chat member change (`my_chat_member`, `chat_member`), join request, business connection, managed bot or subscription update. For a poll answer or message reaction it is the user when there is one: anonymous votes and reactions come from a chat instead.
+
+`chat_id` returns the chat of every message kind, of a callback query's message, and of widget queries, chat member changes, join requests, message reactions and reaction counts, chat boosts and removed boosts, deleted business messages and stopped message generation.
+
+Both fail for other updates, such as an inline query's chat or a channel post's sender, and the error names the update's kind. `get` fails when no middleware set a value of that type, and the error names the type. See [middleware](middleware.md) for `set` and `get`.
 
 ## Replying
 
-`ctx.reply(text)` returns a builder that sends a message to the update's chat when awaited, and returns the sent `Message`:
+`ctx.reply(text)` returns a builder that sends a message to the update's chat when awaited, and returns the sent `Message`. When the update's message, or the message of a pressed button, is in a forum topic, the reply goes to the same topic. The builder does nothing until it is awaited, and the compiler warns when it isn't:
 
 ```rust
 ctx.reply("Saved!").await?;

@@ -61,3 +61,19 @@ async fn unknown_text_lists_the_commands(app: Application) {
             .is_some_and(|text| text.contains("/start") && text.contains("/echo") && text.contains("/ping"))
     });
 }
+
+#[laravel::test]
+async fn updates_without_a_sender_still_reach_the_fallback(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram()
+        .update(json!({"channel_post": {
+            "message_id": 1,
+            "date": 1_700_000_000,
+            "chat": {"id": -100, "type": "channel", "title": "News"},
+            "text": "hello",
+        }}))
+        .await;
+
+    telegram.assert_sent("sendMessage", |p| p["chat_id"] == -100);
+}

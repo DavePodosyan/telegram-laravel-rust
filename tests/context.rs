@@ -237,3 +237,138 @@ async fn answer_callback_errors_carry_the_plain_description(app: Application) {
         "No Telegram bot named `nope` is registered. Registered bots: default."
     );
 }
+
+fn ada() -> Value {
+    json!({"id": 7, "is_bot": false, "first_name": "Ada"})
+}
+
+fn group() -> Value {
+    json!({"id": -100, "type": "supergroup", "title": "Team"})
+}
+
+fn update(kind: &str, content: Value) -> Value {
+    json!({"update_id": 9, kind: content})
+}
+
+#[laravel::test(app = app)]
+async fn from_and_chat_id_cover_member_updates(app: Application) {
+    let member = |status: &str| json!({"status": status, "user": ada()});
+    let change = json!({
+        "chat": group(), "from": ada(), "date": 1,
+        "old_chat_member": member("left"), "new_chat_member": member("member"),
+    });
+
+    for kind in ["my_chat_member", "chat_member"] {
+        let (ctx, _) = context(&app, update(kind, change.clone()));
+
+        assert_eq!(ctx.from().unwrap().id, 7, "{kind}");
+        assert_eq!(ctx.chat_id().unwrap(), -100, "{kind}");
+    }
+
+    let request = json!({"chat": group(), "from": ada(), "user_chat_id": 7, "date": 1});
+    let (ctx, _) = context(&app, update("chat_join_request", request));
+
+    assert_eq!(ctx.from().unwrap().id, 7);
+    assert_eq!(ctx.chat_id().unwrap(), -100);
+}
+
+#[laravel::test(app = app)]
+async fn from_and_chat_id_cover_reactions(app: Application) {
+    let reaction = json!({
+        "chat": group(), "message_id": 1, "user": ada(), "date": 1,
+        "old_reaction": [], "new_reaction": [],
+    });
+    let (ctx, _) = context(&app, update("message_reaction", reaction));
+
+    assert_eq!(ctx.from().unwrap().id, 7);
+    assert_eq!(ctx.chat_id().unwrap(), -100);
+
+    let count = json!({"chat": group(), "message_id": 1, "date": 1, "reactions": []});
+    let (ctx, _) = context(&app, update("message_reaction_count", count));
+
+    assert_eq!(ctx.chat_id().unwrap(), -100);
+    assert!(ctx.from().unwrap_err().to_string().contains("message_reaction_count"));
+}
+
+#[laravel::test(app = app)]
+async fn from_covers_queries_and_poll_answers(app: Application) {
+    let checkout = json!({
+        "id": "p", "from": ada(), "currency": "XTR", "total_amount": 1, "invoice_payload": "x",
+    });
+    let (ctx, _) = context(&app, update("pre_checkout_query", checkout));
+    assert_eq!(ctx.from().unwrap().id, 7);
+    assert!(ctx.chat_id().is_err());
+
+    let (ctx, _) = context(
+        &app,
+        update(
+            "inline_query",
+            json!({
+                "id": "q", "from": ada(), "query": "x", "offset": "",
+            }),
+        ),
+    );
+    assert_eq!(ctx.from().unwrap().id, 7);
+
+    let (ctx, _) = context(
+        &app,
+        update(
+            "poll_answer",
+            json!({
+                "poll_id": "p", "user": ada(), "option_ids": [0], "option_persistent_ids": ["a"],
+            }),
+        ),
+    );
+    assert_eq!(ctx.from().unwrap().id, 7);
+
+    let (ctx, _) = context(
+        &app,
+        update(
+            "poll_answer",
+            json!({
+                "poll_id": "p", "voter_chat": group(), "option_ids": [0], "option_persistent_ids": ["a"],
+            }),
+        ),
+    );
+    assert!(ctx.from().unwrap_err().to_string().contains("poll_answer"));
+}
+
+#[laravel::test(app = app)]
+async fn replies_stay_in_the_forum_topic(app: Application) {
+    let (ctx, telegram) = context(
+        &app,
+        message(json!({
+            "text": "hi", "message_thread_id": 12, "is_topic_message": true,
+        })),
+    );
+
+    ctx.reply("hello").await.unwrap();
+
+    assert_eq!(telegram.sent("sendMessage")[0].params["message_thread_id"], 12);
+}
+
+#[laravel::test(app = app)]
+async fn replies_outside_a_topic_have_no_thread(app: Application) {
+    let (ctx, telegram) = context(&app, message(json!({"text": "hi", "message_thread_id": 12})));
+
+    ctx.reply("hello").await.unwrap();
+
+    assert!(
+        telegram.sent("sendMessage")[0]
+            .params
+            .get("message_thread_id")
+            .is_none()
+    );
+}
+
+#[laravel::test(app = app)]
+async fn replies_to_a_button_stay_in_its_topic(app: Application) {
+    let mut update = callback();
+    update["callback_query"]["message"]["message_thread_id"] = json!(12);
+    update["callback_query"]["message"]["is_topic_message"] = json!(true);
+    let (ctx, telegram) = context(&app, update);
+
+    ctx.reply("hello").await.unwrap();
+
+    assert_eq!(telegram.sent("sendMessage")[0].params["message_thread_id"], 12);
+}
