@@ -160,6 +160,10 @@ impl Bot {
         self
     }
 
+    pub(crate) fn has_conversations(&self) -> bool {
+        !self.conversations.is_empty()
+    }
+
     pub(crate) fn registered(&self, name: &str) -> Option<&Registered> {
         self.conversations.get(name)
     }

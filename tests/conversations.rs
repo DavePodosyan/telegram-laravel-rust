@@ -359,6 +359,10 @@ fn gated_routes(bot: &mut Bot) {
     bot.message(route);
 }
 
+fn plain_routes(bot: &mut Bot) {
+    bot.message(route);
+}
+
 fn guarded_routes(bot: &mut Bot) {
     bot.command("echo", start::<Echo>);
     bot.middleware(greet);
@@ -379,6 +383,10 @@ fn gated() -> Application {
             app.instance(Calls::default());
         })
         .create()
+}
+
+fn plain() -> Application {
+    configure(TelegramServiceProvider::routes(plain_routes)).create()
 }
 
 fn guarded() -> Application {
@@ -747,6 +755,18 @@ async fn a_held_lock_answers_503(app: Application) {
     response.assert_status(503);
     response.assert_header("x-telegram-laravel-error", "1");
     assert!(telegram.sent("sendMessage").is_empty());
+}
+
+#[laravel::test(app = plain)]
+async fn bots_without_conversations_skip_the_lock(app: Application) {
+    tokio::time::pause();
+    let telegram = app.swap(Telegram::fake());
+    let lock = cache::lock(&own_key().lock_name(), Duration::from_secs(30)).unwrap();
+    assert!(lock.acquire().await.unwrap());
+
+    app.telegram().text("hi").await.assert_ok();
+
+    assert_eq!(texts(&telegram), ["route"]);
 }
 
 #[laravel::test(app = app)]

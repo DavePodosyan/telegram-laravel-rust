@@ -25,9 +25,12 @@ struct Active<'a> {
 
 /// Hands an update to the person's active conversation, or to the bot's routes when they have none.
 ///
-/// Updates from one person run one at a time, so each sees the state the previous one saved.
+/// Updates from one person run one at a time, so each sees the state the previous one saved. A bot
+/// without conversations skips the lock.
 pub(crate) async fn handle_update(bot: &Bot, ctx: Context, username: Option<&str>) -> laravel::Result<()> {
-    let Some(key) = ConversationKey::for_update(&ctx) else {
+    let key = ConversationKey::for_update(&ctx).filter(|_| bot.has_conversations());
+
+    let Some(key) = key else {
         return route(bot, ctx, username).await;
     };
 
