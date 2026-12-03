@@ -10,6 +10,7 @@ use laravel::time::ToSpan;
 use serde_json::Value;
 
 use crate::client::{Call, Transport};
+use crate::config::BotConfig;
 
 const OVERALL: Limit = Limit::per_second(30);
 const GROUP: Limit = Limit::per_minute(20);
@@ -47,16 +48,18 @@ impl Budget {
         BUDGET.scope(Self::default(), f).await
     }
 
-    /// Spends `wait` when it fits within `max_wait` with what's already spent, and says whether it did.
-    fn spend(&self, wait: Duration, max_wait: Duration) -> bool {
+    /// Spends `wait` when it fits within `max_wait` with what's already spent, or else returns
+    /// what's left.
+    fn spend(&self, wait: Duration, max_wait: Duration) -> Result<(), Duration> {
         let mut spent = self.spent.lock().unwrap();
-        let fits = *spent + wait <= max_wait;
+        let left = max_wait.saturating_sub(*spent);
 
-        if fits {
-            *spent += wait;
+        if wait > left {
+            return Err(left);
         }
 
-        fits
+        *spent += wait;
+        Ok(())
     }
 }
 
@@ -159,6 +162,15 @@ async fn admit(bot: &str, chat: &Chat, sends: bool) -> laravel::Result<Result<()
     Ok(Ok(()))
 }
 
+/// `inner` paced for `bot`, unless the bot turned pacing off, and whether it is.
+pub(crate) fn layer(inner: Arc<dyn Transport>, bot: &BotConfig, waiter: Arc<dyn Waiter>) -> (Arc<dyn Transport>, bool) {
+    if !bot.pacing {
+        return (inner, false);
+    }
+
+    (Arc::new(PacedTransport::new(inner, bot.max_wait, waiter)), true)
+}
+
 /// Paces calls to Telegram's flood limits before sending, and retries Telegram's own 429s after.
 pub(crate) struct PacedTransport {
     inner: Arc<dyn Transport>,
@@ -176,7 +188,7 @@ impl PacedTransport {
     }
 
     /// Spends `wait` from the update's budget, or else from this call's own.
-    fn spend(&self, own: &Budget, wait: Duration) -> bool {
+    fn spend(&self, own: &Budget, wait: Duration) -> Result<(), Duration> {
         BUDGET
             .try_with(|budget| budget.spend(wait, self.max_wait))
             .unwrap_or_else(|_| own.spend(wait, self.max_wait))
@@ -205,8 +217,8 @@ impl PacedTransport {
             };
 
             let wait = *refused.retry_after();
-            if !self.spend(own, wait) {
-                return Err(over_budget(bot, wait, self.max_wait));
+            if let Err(left) = self.spend(own, wait) {
+                return Err(over_budget(bot, wait, left, self.max_wait));
             }
 
             self.waiter.wait(wait).await;
@@ -234,7 +246,7 @@ impl Transport for PacedTransport {
             let Some(wait) = retry_after(&error) else {
                 return Err(error);
             };
-            if retries == MAX_RETRIES || !self.spend(&own, wait) {
+            if retries == MAX_RETRIES || self.spend(&own, wait).is_err() {
                 return Err(error);
             }
             retries += 1;
@@ -263,7 +275,7 @@ fn retry_after(error: &frankenstein::Error) -> Option<Duration> {
     }
 }
 
-fn over_budget(bot: &str, wait: Duration, max_wait: Duration) -> frankenstein::Error {
+fn over_budget(bot: &str, wait: Duration, left: Duration, max_wait: Duration) -> frankenstein::Error {
     let seconds = u64::try_from(wait.as_millis().div_ceil(1_000))
         .unwrap_or(u64::MAX)
         .max(1);
@@ -271,7 +283,8 @@ fn over_budget(bot: &str, wait: Duration, max_wait: Duration) -> frankenstein::E
     frankenstein::Error::Api(ErrorResponse {
         ok: false,
         description: format!(
-            "Telegram's flood limit for bot `{bot}` needs a {seconds}s wait, longer than the {}s budget. Retry later, or call `client.pace(chat)` in queued jobs so they're released instead.",
+            "Telegram's flood limit for bot `{bot}` needs a {seconds}s wait, but only {}s of the {}s budget is left. Retry later, or call `client.pace(chat)` in queued jobs so they're released instead.",
+            left.as_secs(),
             max_wait.as_secs(),
         ),
         error_code: 429,
@@ -316,14 +329,19 @@ mod tests {
         let budget = Budget::default();
         let max = Duration::from_secs(3);
 
-        assert!(budget.spend(Duration::from_secs(2), max));
-        assert!(!budget.spend(Duration::from_secs(2), max));
-        assert!(budget.spend(Duration::from_secs(1), max));
+        assert_eq!(budget.spend(Duration::from_secs(2), max), Ok(()));
+        assert_eq!(budget.spend(Duration::from_secs(2), max), Err(Duration::from_secs(1)));
+        assert_eq!(budget.spend(Duration::from_secs(1), max), Ok(()));
     }
 
     #[test]
     fn over_budget_errors_round_the_wait_up() {
-        let error = over_budget("default", Duration::from_millis(1_200), Duration::from_secs(1));
+        let error = over_budget(
+            "default",
+            Duration::from_millis(1_200),
+            Duration::from_millis(800),
+            Duration::from_secs(3),
+        );
 
         let frankenstein::Error::Api(response) = error else {
             panic!("expected an API error");
@@ -333,7 +351,9 @@ mod tests {
         assert!(
             response
                 .description
-                .contains("needs a 2s wait, longer than the 1s budget")
+                .contains("needs a 2s wait, but only 0s of the 3s budget is left"),
+            "{}",
+            response.description
         );
     }
 }

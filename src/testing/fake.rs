@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::client::{Call, Client, Transport, api_error};
 use crate::config::TelegramConfig;
-use crate::pacing::{PacedTransport, Waiter};
+use crate::pacing::{self, Waiter};
 use crate::telegram::Telegram;
 
 /// Methods whose successful response is `true`.
@@ -726,9 +726,10 @@ impl Telegram {
     /// This fake, with each bot's calls paced to Telegram's flood limits and Telegram's 429s
     /// retried, as in production: `app.swap(Telegram::fake().paced(&app))`.
     ///
-    /// Waits don't sleep. They move `app`'s clock forward instead, and are recorded for
-    /// [`waits`](Telegram::waits) and [`assert_waited`](Telegram::assert_waited). Bots with
-    /// `TELEGRAM_PACING=false` stay unpaced.
+    /// It freezes `app`'s clock, which the rate limiter reads, so a test's calls all happen at the
+    /// same instant however long they take to run. Waits don't sleep. They move the clock forward
+    /// instead, and are recorded for [`waits`](Telegram::waits) and
+    /// [`assert_waited`](Telegram::assert_waited). Bots with `TELEGRAM_PACING=false` stay unpaced.
     ///
     /// # Panics
     ///
@@ -738,6 +739,7 @@ impl Telegram {
         let Some(state) = self.fake else {
             panic!("Telegram::paced() needs the fake. Swap it in with: app.swap(Telegram::fake().paced(&app));");
         };
+        app.freeze_time();
         let waiter = Arc::new(Travel {
             app: app.clone(),
             state: Arc::clone(&state),
@@ -753,20 +755,18 @@ impl Telegram {
             let fake: Arc<dyn Transport> = Arc::new(FakeTransport {
                 state: Arc::clone(&state),
             });
-            let transport = match &waiter {
-                Some(waiter) if bot.pacing => Arc::new(PacedTransport::new(fake, bot.max_wait, Arc::clone(waiter))),
-                _ => fake,
+            let (transport, paced) = match &waiter {
+                Some(waiter) => pacing::layer(fake, bot, Arc::clone(waiter)),
+                None => (fake, false),
             };
 
-            let mut client = Client::new(
+            Client::new(
                 &bot.name,
                 transport,
                 bot.username().map(str::to_owned),
                 Some(Arc::clone(&state)),
-            );
-            client.paced = waiter.is_some() && bot.pacing;
-
-            client
+                paced,
+            )
         })
     }
 

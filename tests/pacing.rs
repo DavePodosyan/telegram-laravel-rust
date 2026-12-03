@@ -383,3 +383,13 @@ async fn the_plain_fake_never_paces(app: Application) {
     assert!(telegram.waits().is_empty(), "{:?}", telegram.waits());
     telegram.assert_sent_times("sendMessage", 50);
 }
+
+#[laravel::test(app = app)]
+async fn the_paced_fake_freezes_the_clock(app: Application) {
+    let _telegram = app.swap(Telegram::fake().paced(&app));
+    let before = laravel::now();
+
+    std::thread::sleep(Duration::from_millis(5));
+
+    assert_eq!(laravel::now(), before);
+}

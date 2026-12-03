@@ -165,6 +165,7 @@ impl Client {
         transport: Arc<dyn Transport>,
         configured_username: Option<String>,
         fake: Option<Arc<FakeState>>,
+        paced: bool,
     ) -> Self {
         Self {
             bot: bot.to_owned(),
@@ -173,7 +174,7 @@ impl Client {
             configured_username,
             fake,
             unregistered: None,
-            paced: false,
+            paced,
         }
     }
 

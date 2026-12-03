@@ -168,3 +168,36 @@ async fn with_config_overrides_a_bots_settings(app: Application) {
         Some("from-code")
     );
 }
+
+#[laravel::test]
+async fn pacing_reads_the_usual_false_spellings() {
+    for off in ["false", "0", "no", "off", "FALSE"] {
+        let app = booted(TelegramServiceProvider::routes(noop), &[("TELEGRAM_PACING", off)]).await;
+
+        assert!(
+            !app.config().section::<TelegramConfig>().bot("default").unwrap().pacing,
+            "{off}"
+        );
+    }
+}
+
+#[laravel::test]
+async fn pacing_and_max_wait_default_to_on_and_ten_seconds() {
+    let app = booted(TelegramServiceProvider::routes(noop), &[]).await;
+    let bot = app.config().section::<TelegramConfig>().bot("default").unwrap();
+
+    assert!(bot.pacing);
+    assert_eq!(bot.max_wait, std::time::Duration::from_secs(10));
+}
+
+#[laravel::test]
+async fn unreadable_pacing_values_stop_the_application() {
+    let app = configure(TelegramServiceProvider::routes(noop))
+        .with_envs([("TELEGRAM_PACING", "nope"), ("TELEGRAM_MAX_WAIT", "soon")])
+        .try_create();
+
+    let problems = app.unwrap_err().to_string();
+
+    assert!(problems.contains("TELEGRAM_PACING"), "{problems}");
+    assert!(problems.contains("TELEGRAM_MAX_WAIT"), "{problems}");
+}

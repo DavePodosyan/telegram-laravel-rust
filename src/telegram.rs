@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::client::{Client, HttpTransport, Transport, UnavailableTransport};
 use crate::config::{BotConfig, TelegramConfig, env_prefix};
-use crate::pacing::{PacedTransport, Sleep};
+use crate::pacing::{self, Sleep};
 use crate::testing::fake::FakeState;
 
 /// Sends Telegram requests from anywhere in the application.
@@ -21,24 +21,19 @@ pub struct Telegram {
 impl Telegram {
     pub(crate) fn from_config(config: &TelegramConfig) -> Self {
         Self::assemble(config, None, |bot| {
-            let transport: Arc<dyn Transport> = match bot.token() {
-                Some(token) if bot.pacing => Arc::new(PacedTransport::new(
-                    Arc::new(HttpTransport::new(token)),
-                    bot.max_wait,
-                    Arc::new(Sleep),
-                )),
-                Some(token) => Arc::new(HttpTransport::new(token)),
-                None => Arc::new(UnavailableTransport::new(format!(
-                    "Set {}TOKEN to use the `{}` Telegram bot.",
-                    env_prefix(&bot.name),
-                    bot.name,
-                ))),
+            let (transport, paced): (Arc<dyn Transport>, _) = match bot.token() {
+                Some(token) => pacing::layer(Arc::new(HttpTransport::new(token)), bot, Arc::new(Sleep)),
+                None => (
+                    Arc::new(UnavailableTransport::new(format!(
+                        "Set {}TOKEN to use the `{}` Telegram bot.",
+                        env_prefix(&bot.name),
+                        bot.name,
+                    ))),
+                    false,
+                ),
             };
 
-            let mut client = Client::new(&bot.name, transport, bot.username().map(str::to_owned), None);
-            client.paced = bot.pacing && bot.token().is_some();
-
-            client
+            Client::new(&bot.name, transport, bot.username().map(str::to_owned), None, paced)
         })
     }
 
@@ -100,7 +95,7 @@ impl Deref for Telegram {
 /// A client for an unregistered bot: requests fail, and fake assertions panic, with `description`.
 fn unavailable(bot: &str, description: &str, fake: &Option<Arc<FakeState>>) -> Client {
     let transport = Arc::new(UnavailableTransport::new(description.to_owned()));
-    let mut client = Client::new(bot, transport, None, fake.clone());
+    let mut client = Client::new(bot, transport, None, fake.clone(), false);
     client.unregistered = Some(description.to_owned());
 
     client
