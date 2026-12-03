@@ -95,7 +95,7 @@ fn inline_keyboard(markup: ReplyMarkup) -> laravel::Result<InlineKeyboardMarkup>
 }
 
 /// Telegram's answer to an edit that changes nothing, which counts as success.
-fn not_modified(error: &frankenstein::Error) -> bool {
+pub(crate) fn not_modified(error: &frankenstein::Error) -> bool {
     matches!(
         error,
         frankenstein::Error::Api(response)

@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use crate::callback_data::{self, CallbackData, invalid_prefix, matches_prefix};
 use crate::conversation::Registered;
 use crate::handler::{ErasedHandler, ErasedMiddleware, Handler, Middleware, erase_handler, erase_middleware};
-use crate::{Context, Conversation};
+use crate::menu::Registered as RegisteredMenu;
+use crate::{Context, Conversation, Menu};
 
 /// Collects the handlers of one bot.
 pub struct Bot {
@@ -14,6 +15,7 @@ pub struct Bot {
     fallback: Option<Route>,
     middleware: Vec<ErasedMiddleware>,
     conversations: HashMap<&'static str, Registered>,
+    menus: Vec<RegisteredMenu>,
     prefixes: HashMap<&'static str, String>,
 }
 
@@ -68,6 +70,7 @@ impl Bot {
             fallback: None,
             middleware: Vec::new(),
             conversations: HashMap::new(),
+            menus: Vec::new(),
             prefixes: HashMap::new(),
         }
     }
@@ -208,6 +211,35 @@ impl Bot {
         );
 
         self
+    }
+
+    /// Registers a menu, behind the middleware registered before this call. Its taps reach it before any route.
+    ///
+    /// # Panics
+    ///
+    /// Panics when this bot already has a menu with the same `NAME`, or the menu's action `PREFIX`
+    /// is empty, contains `:`, or is already used on this bot.
+    pub fn menu<M: Menu>(&mut self) -> &mut Self {
+        assert!(
+            self.menu_named(M::NAME).is_none(),
+            "Two menus are named `{}`. Give each menu its own `NAME`.",
+            M::NAME,
+        );
+
+        let menu = RegisteredMenu::new::<M>(self.middleware.clone());
+        self.claim_prefix(menu.prefix, &format!("bot.menu::<{}>()", type_name::<M>()));
+        self.menus.push(menu);
+
+        self
+    }
+
+    pub(crate) fn menu_named(&self, name: &str) -> Option<&RegisteredMenu> {
+        self.menus.iter().find(|menu| menu.name == name)
+    }
+
+    /// The menu whose action prefix `data` carries.
+    pub(crate) fn menu_for(&self, data: &str) -> Option<&RegisteredMenu> {
+        self.menus.iter().find(|menu| matches_prefix(menu.prefix, data))
     }
 
     pub(crate) fn has_conversations(&self) -> bool {

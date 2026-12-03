@@ -10,8 +10,9 @@ use frankenstein::updates::Update;
 
 use crate::config::TelegramConfig;
 use crate::conversation::store::{self, ConversationKey};
+use crate::menu::store::{self as menu_store, MenuKey};
 use crate::testing::fake::Tapped;
-use crate::{CallbackData, Conversation, Telegram, callback_data};
+use crate::{CallbackData, Conversation, Menu, Telegram, callback_data};
 
 const SECRET_HEADER: &str = "x-telegram-bot-api-secret-token";
 const ERROR_HEADER: &str = "x-telegram-laravel-error";
@@ -90,7 +91,8 @@ impl UpdateBuilder<'_> {
     /// Presses the button carrying `value`, as [`Button::data`](crate::Button::data) writes it.
     ///
     /// The press lands on the latest message the fake sent in this chat with a button carrying
-    /// exactly that data, else the latest message sent there, else message `1`.
+    /// exactly that data, preferring one in this builder's forum topic; else the latest message
+    /// sent in the topic, else in the chat, else message `1`.
     ///
     /// # Panics
     ///
@@ -153,6 +155,34 @@ impl UpdateBuilder<'_> {
                 C::NAME
             )
         }))
+    }
+
+    /// The state of the latest `M` menu the fake sent in this builder's bot and chat that is still open.
+    ///
+    /// # Panics
+    ///
+    /// Panics without the fake, or when the saved state no longer fits `M`.
+    pub async fn menu<M: Menu>(self) -> Option<M> {
+        let telegram = self.app.resolve::<Telegram>().await;
+        let Some(fake) = &telegram.fake else {
+            panic!(
+                "app.telegram().menu() needs the fake. Swap it in first: let telegram = app.swap(Telegram::fake());"
+            );
+        };
+        let chat_id = self.chat.unwrap_or(self.from as i64);
+
+        for message_id in fake.message_ids(&self.bot, chat_id) {
+            let key = MenuKey::new(&self.bot, chat_id, message_id);
+            let saved = menu_store::load(&key).await.expect("the saved menu should load");
+
+            if let Some(saved) = saved.filter(|saved| saved.name == M::NAME) {
+                return Some(serde_json::from_value(saved.state).unwrap_or_else(|error| {
+                    panic!("The saved `{}` menu doesn't match its fields: {error}.", M::NAME)
+                }));
+            }
+        }
+
+        None
     }
 
     /// Returns the response even when the handler failed, as it would in production.
@@ -260,7 +290,7 @@ impl<'a> IntoFuture for UpdateBuilder<'a> {
             };
 
             let tapped = match &kind {
-                Kind::Tap(data) => fake.tap_target(&self.bot, self.chat.unwrap_or(self.from as i64), data),
+                Kind::Tap(data) => fake.tap_target(&self.bot, self.chat.unwrap_or(self.from as i64), self.topic, data),
                 _ => None,
             };
             let update = build(&kind, self.from, self.chat, self.topic, tapped.as_ref());

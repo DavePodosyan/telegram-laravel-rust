@@ -13,6 +13,7 @@ mod conversation;
 mod edit;
 mod handler;
 mod keyboard;
+mod menu;
 mod provider;
 mod reply;
 mod router;
@@ -28,6 +29,7 @@ pub use conversation::{Conversation, Ended, Flow, start};
 pub use edit::EditBuilder;
 pub use handler::{Handler, IntoHandlerResult, Middleware, Next};
 pub use keyboard::{Button, Keyboard};
+pub use menu::{Menu, MenuButton, MenuFlow, View, action, open};
 pub use provider::TelegramServiceProvider;
 pub use reply::{AnswerCallbackBuilder, IntoReplyMarkup, ReplyBuilder};
 pub use router::{Bot, MiddlewareScope, Route, RoutesFn};
@@ -36,6 +38,9 @@ pub use testing::SentCall;
 
 /// What a route file needs: `use telegram_laravel::prelude::*;`.
 pub mod prelude {
-    pub use crate::{Bot, Button, CallbackData, Context, Conversation, Ended, Flow, Keyboard, Next, Telegram, start};
+    pub use crate::{
+        Bot, Button, CallbackData, Context, Conversation, Ended, Flow, Keyboard, Menu, MenuButton, MenuFlow, Next,
+        Telegram, View, action, open, start,
+    };
     pub use laravel::prelude::Inject;
 }

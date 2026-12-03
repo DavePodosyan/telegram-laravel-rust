@@ -169,6 +169,7 @@ pub struct SentCall {
 struct SentMessage {
     bot: String,
     chat_id: i64,
+    topic_id: Option<i32>,
     message_id: i32,
     text: Option<String>,
     buttons: Vec<String>,
@@ -332,6 +333,10 @@ impl FakeState {
         }
 
         if BOOL_METHODS.contains(&method) {
+            if method == "deleteMessage" || method == "deleteMessages" {
+                self.forget(bot, &call.params);
+            }
+
             return Ok(Value::Bool(true));
         }
 
@@ -382,6 +387,7 @@ impl FakeState {
         self.messages.lock().unwrap().push(SentMessage {
             bot: bot.to_owned(),
             chat_id: chat_id(params),
+            topic_id: topic_id(params),
             message_id,
             text: text.clone(),
             buttons: buttons(params),
@@ -413,6 +419,7 @@ impl FakeState {
                 messages.push(SentMessage {
                     bot: bot.to_owned(),
                     chat_id,
+                    topic_id: topic_id(params),
                     message_id,
                     text: text.clone(),
                     buttons: buttons(params),
@@ -425,23 +432,56 @@ impl FakeState {
         message(params, message_id, text)
     }
 
-    /// The latest message this bot sent in the chat with a button carrying exactly `data`, else
-    /// the latest message it sent there.
-    pub(crate) fn tap_target(&self, bot: &str, chat_id: i64, data: &str) -> Option<Tapped> {
-        let messages = self.messages.lock().unwrap();
-        let mut in_chat = messages
-            .iter()
-            .rev()
-            .filter(|message| message.bot == bot && message.chat_id == chat_id);
-        let latest = in_chat.clone().next();
+    /// Forgets the messages a `deleteMessage` or `deleteMessages` call removed.
+    fn forget(&self, bot: &str, params: &Value) {
+        let chat_id = chat_id(params);
+        let deleted: Vec<_> = params["message_id"]
+            .as_i64()
+            .into_iter()
+            .chain(items(params, "message_ids").filter_map(Value::as_i64))
+            .collect();
 
-        in_chat
-            .find(|message| message.buttons.iter().any(|button| button == data))
-            .or(latest)
+        self.messages.lock().unwrap().retain(|message| {
+            !(message.bot == bot && message.chat_id == chat_id && deleted.contains(&message.message_id.into()))
+        });
+    }
+
+    /// The message a press of `data` lands on, latest first: one with a button carrying exactly
+    /// `data` in the forum topic, then one anywhere in the chat, then the latest message in the
+    /// topic, then the latest in the chat.
+    pub(crate) fn tap_target(&self, bot: &str, chat_id: i64, topic_id: Option<i32>, data: &str) -> Option<Tapped> {
+        let messages = self.messages.lock().unwrap();
+        let in_chat = || {
+            messages
+                .iter()
+                .rev()
+                .filter(|message| message.bot == bot && message.chat_id == chat_id)
+        };
+        let has_button = |message: &&SentMessage| message.buttons.iter().any(|button| button == data);
+        let in_topic = |message: &&SentMessage| message.topic_id == topic_id;
+
+        in_chat()
+            .filter(in_topic)
+            .find(has_button)
+            .or_else(|| in_chat().find(has_button))
+            .or_else(|| in_chat().find(in_topic))
+            .or_else(|| in_chat().next())
             .map(|message| Tapped {
                 message_id: message.message_id,
                 text: message.text.clone(),
             })
+    }
+
+    /// The ids of the messages this bot has in the chat, latest first.
+    pub(crate) fn message_ids(&self, bot: &str, chat_id: i64) -> Vec<i32> {
+        let messages = self.messages.lock().unwrap();
+
+        messages
+            .iter()
+            .rev()
+            .filter(|message| message.bot == bot && message.chat_id == chat_id)
+            .map(|message| message.message_id)
+            .collect()
     }
 }
 
@@ -451,6 +491,12 @@ fn is_edit(method: &str) -> bool {
 
 fn chat_id(params: &Value) -> i64 {
     params["chat_id"].as_i64().unwrap_or(0)
+}
+
+fn topic_id(params: &Value) -> Option<i32> {
+    params["message_thread_id"]
+        .as_i64()
+        .and_then(|id| i32::try_from(id).ok())
 }
 
 /// The callback data of every button in the params' inline keyboard.

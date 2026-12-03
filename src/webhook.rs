@@ -11,6 +11,7 @@ use serde_json::Value;
 use crate::config::TelegramConfig;
 use crate::conversation::{handle_update, is_busy, is_cache_unavailable};
 use crate::handler::run_chain;
+use crate::menu::dispatch::handle_tap;
 use crate::reply::answer_if_needed;
 use crate::router::{Bot, addressed_username};
 use crate::{Context, Telegram};
@@ -77,7 +78,10 @@ pub async fn webhook(
         None
     };
 
-    let result = handle_update(routes, ctx.clone(), username.as_deref()).await;
+    let result = match handle_tap(routes, ctx.clone()).await {
+        Some(result) => result,
+        None => handle_update(routes, ctx.clone(), username.as_deref()).await,
+    };
 
     if !matches!(&result, Err(error) if is_busy(error) || is_cache_unavailable(error)) {
         answer_if_needed(&ctx).await;

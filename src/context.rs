@@ -12,7 +12,7 @@ use crate::conversation::{ConversationKey, Intent, store};
 use crate::edit::EditBuilder;
 use crate::reply::{AnswerCallbackBuilder, ReplyBuilder};
 use crate::webhook::Routers;
-use crate::{Conversation, Ended, Flow};
+use crate::{Conversation, Ended, Flow, Menu};
 
 type Values = Mutex<HashMap<TypeId, Box<dyn Any + Send + Sync>>>;
 
@@ -296,6 +296,14 @@ impl Context {
         Ok(())
     }
 
+    /// Opens `menu` for the person behind this update: sends it, drawn from `render`, in the
+    /// update's chat and forum topic, then saves its state keyed by the new message.
+    ///
+    /// Fails with a hint when the menu isn't registered on this bot, or the update has no sender or chat.
+    pub async fn open<M: Menu>(&self, menu: M) -> laravel::Result<()> {
+        crate::menu::send(self, menu).await
+    }
+
     /// Ends the conversation the person behind this update is in, if any, once the update has been handled without an error.
     pub async fn end_conversation(&self) -> laravel::Result<()> {
         self.record(Intent::End(Ended::Cancelled));
@@ -346,7 +354,7 @@ impl Context {
     }
 
     /// The update's kind as Telegram names it, such as `edited_channel_post`.
-    fn kind(&self) -> String {
+    pub(crate) fn kind(&self) -> String {
         serde_json::to_value(&self.0.update.content)
             .ok()
             .and_then(|content| content.as_object()?.keys().next().cloned())

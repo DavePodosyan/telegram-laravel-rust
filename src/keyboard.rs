@@ -32,19 +32,21 @@ impl Keyboard {
         self.rows.push(buttons.into_iter().collect());
         self
     }
-}
 
-impl IntoReplyMarkup for Keyboard {
-    fn into_reply_markup(self) -> laravel::Result<ReplyMarkup> {
+    pub(crate) fn into_inline(self) -> laravel::Result<InlineKeyboardMarkup> {
         let inline_keyboard = self
             .rows
             .into_iter()
             .map(|row| row.into_iter().map(Button::build).collect())
             .collect::<laravel::Result<_>>()?;
 
-        Ok(ReplyMarkup::InlineKeyboardMarkup(
-            InlineKeyboardMarkup::builder().inline_keyboard(inline_keyboard).build(),
-        ))
+        Ok(InlineKeyboardMarkup::builder().inline_keyboard(inline_keyboard).build())
+    }
+}
+
+impl IntoReplyMarkup for Keyboard {
+    fn into_reply_markup(self) -> laravel::Result<ReplyMarkup> {
+        self.into_inline().map(ReplyMarkup::InlineKeyboardMarkup)
     }
 }
 
