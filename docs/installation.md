@@ -10,6 +10,28 @@ Add the crate to your application:
 cargo add telegram-laravel
 ```
 
+Declare the bot's handlers in `src/routes/telegram.rs`, starting with `/start`:
+
+```rust
+use telegram_laravel::prelude::*;
+
+pub fn routes(bot: &mut Bot) {
+    bot.command("start", start);
+}
+
+async fn start(ctx: Context) -> laravel::Result<()> {
+    ctx.reply("Welcome!").await?;
+
+    Ok(())
+}
+```
+
+Add the module to `src/routes/mod.rs`:
+
+```rust
+pub mod telegram;
+```
+
 Register the service provider in `src/app.rs`, passing the function that declares your bot's handlers:
 
 ```rust
@@ -32,7 +54,7 @@ Install the agent skill, so coding agents such as Claude Code or Codex build the
 laravel telegram:install
 ```
 
-It writes `SKILL.md` and `scripts/docs-path.sh` to `.agents/skills/telegram-laravel/`, next to the framework's skills, and lists the setup the bot still needs. The command exists only once the application uses the crate, so register the provider first. The skill points at the crate's docs through `cargo metadata` and copies none of them. After upgrading the crate, run `laravel telegram:install --force` to replace the skill with the new version's; without `--force`, a file that differs from this version's skill, because you edited it or it's from an older version, stops the command before it writes anything.
+It writes `SKILL.md` and `scripts/docs-path.sh` to `.agents/skills/telegram-laravel/`, next to the framework's skills, and lists the setup the bot still needs. The command exists only once the application uses the crate, so add the routes and register the provider first. The skill points at the crate's docs through `cargo metadata` and copies none of them. After upgrading the crate, run `laravel telegram:install --force` to replace the skill with the new version's; without `--force`, a file that differs from this version's skill, because you edited it or it's from an older version, stops the command before it writes anything.
 
 Create a bot with [@BotFather](https://t.me/BotFather) and add its settings to `.env`:
 
@@ -43,16 +65,6 @@ TELEGRAM_USERNAME=my_bot
 ```
 
 `TELEGRAM_USERNAME` is optional, and may be written with or without a leading `@`. A missing token does not stop the application from booting, so tests and local tooling run without one. `TELEGRAM_MAX_WAIT` and `TELEGRAM_PACING` tune how calls are [paced](running.md#pacing) to Telegram's flood limits, and `TELEGRAM_DEDUPE=false` turns off [duplicate-update protection](running.md#duplicate-updates).
-
-Declare the bot's handlers in `src/routes/telegram.rs`:
-
-```rust
-use telegram_laravel::Bot;
-
-pub fn routes(bot: &mut Bot) {
-    // Handlers are declared here.
-}
-```
 
 To run more than one bot, see [multiple bots](multiple-bots.md).
 

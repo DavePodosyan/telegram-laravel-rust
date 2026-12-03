@@ -9,16 +9,6 @@ cargo add telegram-laravel
 ```
 
 ```rust
-// src/app.rs
-use telegram_laravel::TelegramServiceProvider;
-
-// inside Application::configure().with_providers(|providers| { ... })
-providers.add(TelegramServiceProvider::routes(routes::telegram::routes));
-```
-
-With the provider registered, `laravel telegram:install` gives your coding agent a skill for this package in `.agents/skills/telegram-laravel/`.
-
-```rust
 // src/routes/telegram.rs
 use telegram_laravel::prelude::*;
 
@@ -31,6 +21,25 @@ async fn start(ctx: Context) -> laravel::Result<()> {
 
     Ok(())
 }
+```
+
+```rust
+// src/routes/mod.rs
+pub mod telegram;
+```
+
+```rust
+// src/app.rs
+use telegram_laravel::TelegramServiceProvider;
+
+// inside Application::configure().with_providers(|providers| { ... })
+providers.add(TelegramServiceProvider::routes(routes::telegram::routes));
+```
+
+With the provider registered, `laravel telegram:install` gives your coding agent a skill for this package in `.agents/skills/telegram-laravel/`.
+
+```shell
+laravel telegram:install
 ```
 
 ```ini
