@@ -41,12 +41,41 @@ To send a file, use frankenstein's `InputFile` with the usual send methods, such
 
 ## Testing
 
-Register files on the fake, then download them as the handler would:
+Register a file's bytes on the fake under an id, then send a message carrying that id. The handler's `ctx.download` gets the registered bytes. For a route that replies with the size of a photo it downloads:
 
 ```rust
-telegram.file("abc", b"hello".to_vec());
+async fn receive(ctx: Context) -> laravel::Result<()> {
+    if let Some(file) = ctx.file() {
+        let bytes = ctx.download(&file.id).await?;
+        ctx.reply(format!("Got {} bytes.", bytes.len())).await?;
+    }
 
-assert_eq!(ctx.download("abc").await?, b"hello");
+    Ok(())
+}
+```
+
+```rust
+use telegram_laravel::testing::prelude::*;
+
+#[laravel::test]
+async fn photos_are_downloaded(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+    telegram.file("photo-1", b"hello".to_vec());
+
+    app.telegram()
+        .update(json!({
+            "message": {
+                "message_id": 1,
+                "date": 1_700_000_000,
+                "chat": {"id": 1001, "type": "private"},
+                "from": {"id": 1001, "is_bot": false, "first_name": "Test"},
+                "photo": [{"file_id": "photo-1", "file_unique_id": "u1", "width": 90, "height": 90}],
+            }
+        }))
+        .await;
+
+    telegram.assert_sent("sendMessage", |p| p["text"] == "Got 5 bytes.");
+}
 ```
 
 Unknown ids fail with Telegram's `Bad Request: invalid file_id`. To make a file look too big, use `telegram.respond("getFile", ...)` with a large `file_size`. Downloads are recorded through their `getFile` call, so `telegram.assert_sent("getFile", ...)` works.

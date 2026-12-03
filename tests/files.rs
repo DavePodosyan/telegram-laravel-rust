@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use std::sync::Arc;
 
-use telegram_laravel::testing::__test_context;
+use telegram_laravel::testing::{__test_context, TelegramTestExt};
 use telegram_laravel::{Bot, Context, FileKind, Telegram, TelegramServiceProvider};
 
 fn noop(_: &mut Bot) {}
@@ -149,4 +149,40 @@ async fn file_reads_every_other_kind(app: Application) {
             ("f", "u", Some(9), kind)
         );
     }
+}
+
+async fn receive(ctx: Context) -> laravel::Result<()> {
+    if let Some(file) = ctx.file() {
+        let bytes = ctx.download(&file.id).await?;
+        ctx.reply(format!("Got {} bytes.", bytes.len())).await?;
+    }
+
+    Ok(())
+}
+
+fn receiving() -> Application {
+    configure(TelegramServiceProvider::routes(|bot| {
+        bot.fallback(receive);
+    }))
+    .create()
+}
+
+#[laravel::test(app = receiving)]
+async fn photos_are_downloaded(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+    telegram.file("photo-1", b"hello".to_vec());
+
+    app.telegram()
+        .update(json!({
+            "message": {
+                "message_id": 1,
+                "date": 1_700_000_000,
+                "chat": {"id": 1001, "type": "private"},
+                "from": {"id": 1001, "is_bot": false, "first_name": "Test"},
+                "photo": [{"file_id": "photo-1", "file_unique_id": "u1", "width": 90, "height": 90}],
+            }
+        }))
+        .await;
+
+    telegram.assert_sent("sendMessage", |p| p["text"] == "Got 5 bytes.");
 }
