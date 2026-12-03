@@ -164,11 +164,27 @@ pub struct SentCall {
     pub params: Value,
 }
 
+/// A message the fake sent, with the callback data of its inline keyboard's buttons as it stands now.
+struct SentMessage {
+    bot: String,
+    chat_id: i64,
+    message_id: i32,
+    text: Option<String>,
+    buttons: Vec<String>,
+}
+
+/// The message a test's button press lands on.
+pub(crate) struct Tapped {
+    pub message_id: i32,
+    pub text: Option<String>,
+}
+
 #[derive(Default)]
 pub(crate) struct FakeState {
     sent: Mutex<Vec<SentCall>>,
     responses: Mutex<HashMap<String, Value>>,
     next_message_id: Mutex<i32>,
+    messages: Mutex<Vec<SentMessage>>,
 }
 
 impl FakeState {
@@ -279,7 +295,17 @@ impl FakeState {
         }
 
         if MESSAGE_METHODS.contains(&method) {
-            return Ok(to_value(&self.message(&call.params)));
+            let edited = is_edit(method)
+                .then(|| call.params["message_id"].as_i64())
+                .flatten()
+                .and_then(|id| i32::try_from(id).ok());
+
+            let message = match edited {
+                Some(message_id) => self.edit(bot, message_id, &call.params),
+                None => self.send(bot, &call.params),
+            };
+
+            return Ok(to_value(&message));
         }
 
         match method {
@@ -294,7 +320,7 @@ impl FakeState {
             "sendMediaGroup" => {
                 let chat_id = json!({ "chat_id": call.params["chat_id"] });
                 let messages: Vec<_> = items(&call.params, "media")
-                    .map(|_| to_value(&self.message(&chat_id)))
+                    .map(|_| to_value(&self.send(bot, &chat_id)))
                     .collect();
 
                 return Ok(Value::Array(messages));
@@ -307,22 +333,108 @@ impl FakeState {
         )))
     }
 
-    fn message(&self, params: &Value) -> Message {
-        let chat = Chat::builder()
-            .id(params["chat_id"].as_i64().unwrap_or(0))
-            .type_field(ChatType::Private)
-            .build();
-        let date = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs());
+    /// A new message in the params' chat, remembered with its keyboard.
+    fn send(&self, bot: &str, params: &Value) -> Message {
+        let message_id = self.next_message_id();
+        let text = params["text"].as_str().map(str::to_owned);
 
-        Message::builder()
-            .message_id(self.next_message_id())
-            .date(date)
-            .chat(chat)
-            .maybe_text(params["text"].as_str().map(str::to_owned))
-            .build()
+        self.messages.lock().unwrap().push(SentMessage {
+            bot: bot.to_owned(),
+            chat_id: chat_id(params),
+            message_id,
+            text: text.clone(),
+            buttons: buttons(params),
+        });
+
+        message(params, message_id, text)
     }
+
+    /// The edited message, keeping its id. Its keyboard becomes the one in the params, if any,
+    /// since Telegram drops the buttons an edit doesn't resend.
+    fn edit(&self, bot: &str, message_id: i32, params: &Value) -> Message {
+        let mut messages = self.messages.lock().unwrap();
+        let chat_id = chat_id(params);
+        let text = params["text"].as_str().map(str::to_owned);
+        let found = messages
+            .iter_mut()
+            .find(|message| message.bot == bot && message.chat_id == chat_id && message.message_id == message_id);
+
+        let text = match found {
+            Some(message) => {
+                message.buttons = buttons(params);
+                if text.is_some() {
+                    message.text = text;
+                }
+
+                message.text.clone()
+            }
+            None => {
+                messages.push(SentMessage {
+                    bot: bot.to_owned(),
+                    chat_id,
+                    message_id,
+                    text: text.clone(),
+                    buttons: buttons(params),
+                });
+
+                text
+            }
+        };
+
+        message(params, message_id, text)
+    }
+
+    /// The latest message this bot sent in the chat with a button carrying exactly `data`, else
+    /// the latest message it sent there.
+    pub(crate) fn tap_target(&self, bot: &str, chat_id: i64, data: &str) -> Option<Tapped> {
+        let messages = self.messages.lock().unwrap();
+        let mut in_chat = messages
+            .iter()
+            .rev()
+            .filter(|message| message.bot == bot && message.chat_id == chat_id);
+        let latest = in_chat.clone().next();
+
+        in_chat
+            .find(|message| message.buttons.iter().any(|button| button == data))
+            .or(latest)
+            .map(|message| Tapped {
+                message_id: message.message_id,
+                text: message.text.clone(),
+            })
+    }
+}
+
+fn is_edit(method: &str) -> bool {
+    method.starts_with("edit") || method == "stopMessageLiveLocation"
+}
+
+fn chat_id(params: &Value) -> i64 {
+    params["chat_id"].as_i64().unwrap_or(0)
+}
+
+/// The callback data of every button in the params' inline keyboard.
+fn buttons(params: &Value) -> Vec<String> {
+    items(&params["reply_markup"], "inline_keyboard")
+        .flat_map(|row| row.as_array().into_iter().flatten())
+        .filter_map(|button| button["callback_data"].as_str().map(str::to_owned))
+        .collect()
+}
+
+fn message(params: &Value, message_id: i32, text: Option<String>) -> Message {
+    let chat = Chat::builder()
+        .id(chat_id(params))
+        .type_field(ChatType::Private)
+        .build();
+    let date = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+
+    Message::builder()
+        .message_id(message_id)
+        .date(date)
+        .chat(chat)
+        .maybe_text(text)
+        .build()
 }
 
 fn items<'a>(params: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {

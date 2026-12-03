@@ -10,7 +10,8 @@ use frankenstein::updates::Update;
 
 use crate::config::TelegramConfig;
 use crate::conversation::store::{self, ConversationKey};
-use crate::{Conversation, Telegram};
+use crate::testing::fake::Tapped;
+use crate::{CallbackData, Conversation, Telegram, callback_data};
 
 const SECRET_HEADER: &str = "x-telegram-bot-api-secret-token";
 const ERROR_HEADER: &str = "x-telegram-laravel-error";
@@ -26,8 +27,8 @@ static NEXT_UPDATE_ID: AtomicU64 = AtomicU64::new(1);
 pub trait TelegramTestExt {
     /// Starts a fake update for the `default` bot, from user `1001` named "Test" in their private chat.
     ///
-    /// Finish it with [`text`](UpdateBuilder::text), [`callback`](UpdateBuilder::callback) or
-    /// [`update`](UpdateBuilder::update), then `.await` it.
+    /// Finish it with [`text`](UpdateBuilder::text), [`callback`](UpdateBuilder::callback),
+    /// [`tap`](UpdateBuilder::tap) or [`update`](UpdateBuilder::update), then `.await` it.
     fn telegram(&self) -> UpdateBuilder<'_>;
 }
 
@@ -48,6 +49,7 @@ impl TelegramTestExt for Application {
 enum Kind {
     Text(String),
     Callback(String),
+    Tap(String),
     Raw(Value),
 }
 
@@ -82,6 +84,21 @@ impl UpdateBuilder<'_> {
     /// Sends a button press with this callback data, on a message from the bot.
     pub fn callback(mut self, data: &str) -> Self {
         self.kind = Some(Kind::Callback(data.to_owned()));
+        self
+    }
+
+    /// Presses the button carrying `value`, as [`Button::data`](crate::Button::data) writes it.
+    ///
+    /// The press lands on the latest message the fake sent in this chat with a button carrying
+    /// exactly that data, else the latest message sent there, else message `1`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `value` can't be encoded, with the reason.
+    pub fn tap(mut self, value: impl CallbackData) -> Self {
+        let data = callback_data::encode(&value).unwrap_or_else(|error| panic!("Can't tap the button: {error}"));
+
+        self.kind = Some(Kind::Tap(data));
         self
     }
 
@@ -145,7 +162,8 @@ impl UpdateBuilder<'_> {
     }
 }
 
-fn build(kind: &Kind, from: u64, chat: Option<i64>, topic: Option<i32>) -> Value {
+/// The update JSON for `kind`. A button press lands on `tapped`, or message `1` with no text.
+fn build(kind: &Kind, from: u64, chat: Option<i64>, topic: Option<i32>, tapped: Option<&Tapped>) -> Value {
     let user = json!({"id": from, "is_bot": false, "first_name": "Test"});
     let chat_id = chat.unwrap_or(from as i64);
     let chat = if topic.is_some() {
@@ -160,13 +178,16 @@ fn build(kind: &Kind, from: u64, chat: Option<i64>, topic: Option<i32>) -> Value
         Kind::Text(text) => json!({"message": {
             "message_id": 1, "date": DATE, "chat": chat, "from": user, "text": text,
         }}),
-        Kind::Callback(data) => json!({"callback_query": {
+        Kind::Callback(data) | Kind::Tap(data) => json!({"callback_query": {
             "id": "1",
             "from": user,
             "chat_instance": "1",
             "data": data,
             "message": {
-                "message_id": 1, "date": DATE, "chat": chat, "text": "",
+                "message_id": tapped.map_or(1, |tapped| tapped.message_id),
+                "date": DATE,
+                "chat": chat,
+                "text": tapped.and_then(|tapped| tapped.text.as_deref()).unwrap_or_default(),
                 "from": {"id": BOT_USER_ID, "is_bot": true, "first_name": "Bot"},
             },
         }}),
@@ -184,7 +205,7 @@ fn build(kind: &Kind, from: u64, chat: Option<i64>, topic: Option<i32>) -> Value
 
     let message = match kind {
         Kind::Text(_) => update.get_mut("message"),
-        Kind::Callback(_) => update.pointer_mut("/callback_query/message"),
+        Kind::Callback(_) | Kind::Tap(_) => update.pointer_mut("/callback_query/message"),
         Kind::Raw(_) => None,
     };
 
@@ -207,12 +228,11 @@ impl<'a> IntoFuture for UpdateBuilder<'a> {
     type IntoFuture = Pin<Box<dyn Future<Output = TestResponse> + Send + 'a>>;
 
     fn into_future(self) -> Self::IntoFuture {
-        let Some(kind) = &self.kind else {
+        let Some(kind) = self.kind else {
             panic!(
-                "app.telegram() has no update to send. Call .text(..), .callback(..) or .update(..) before awaiting."
+                "app.telegram() has no update to send. Call .text(..), .callback(..), .tap(..) or .update(..) before awaiting."
             );
         };
-        let update = build(kind, self.from, self.chat, self.topic);
         let config = self.app.config().section::<TelegramConfig>();
 
         let Some(bot) = config.bot(&self.bot) else {
@@ -228,39 +248,45 @@ impl<'a> IntoFuture for UpdateBuilder<'a> {
                 self.bot
             );
         };
-
-        if !self.allow_errors
-            && let Err(error) = serde_json::from_value::<Update>(update.clone())
-        {
-            panic!(
-                "The simulated update isn't a Telegram update this version of frankenstein understands: {error}\n\nUpdate: {}\n\nCall .allow_errors() to post it anyway.",
-                pretty(&update)
-            );
-        }
-
-        let mut request = self.app.post(format!("/api/telegram/{}/webhook", self.bot));
-
-        if let Some(secret) = bot.webhook_secret() {
-            request = request.header(SECRET_HEADER, secret);
-        }
-
-        if self.allow_errors {
-            request = request.header(ALLOW_ERRORS_HEADER, "1");
-        }
-
-        let request = request.json(&update);
-        let allow_errors = self.allow_errors;
+        let secret = bot.webhook_secret().map(str::to_owned);
         let app = self.app;
 
         Box::pin(async move {
+            let telegram = app.resolve::<Telegram>().await;
+
             // Without the fake, handler errors become silent 200s and requests could reach Telegram.
-            if !app.resolve::<Telegram>().await.is_fake() {
+            let Some(fake) = &telegram.fake else {
                 panic!("app.telegram() needs the fake. Swap it in first: let telegram = app.swap(Telegram::fake());");
+            };
+
+            let tapped = match &kind {
+                Kind::Tap(data) => fake.tap_target(&self.bot, self.chat.unwrap_or(self.from as i64), data),
+                _ => None,
+            };
+            let update = build(&kind, self.from, self.chat, self.topic, tapped.as_ref());
+
+            if !self.allow_errors
+                && let Err(error) = serde_json::from_value::<Update>(update.clone())
+            {
+                panic!(
+                    "The simulated update isn't a Telegram update this version of frankenstein understands: {error}\n\nUpdate: {}\n\nCall .allow_errors() to post it anyway.",
+                    pretty(&update)
+                );
             }
 
-            let response = request.await;
+            let mut request = app.post(format!("/api/telegram/{}/webhook", self.bot));
 
-            if !allow_errors && response.header(ERROR_HEADER).is_some() {
+            if let Some(secret) = &secret {
+                request = request.header(SECRET_HEADER, secret);
+            }
+
+            if self.allow_errors {
+                request = request.header(ALLOW_ERRORS_HEADER, "1");
+            }
+
+            let response = request.json(&update).await;
+
+            if !self.allow_errors && response.header(ERROR_HEADER).is_some() {
                 panic!(
                     "The Telegram handler failed: {}\n\nUpdate: {}",
                     response.text(),
@@ -285,7 +311,7 @@ mod tests {
     use super::*;
 
     fn parse(kind: Kind) -> (Value, Update) {
-        let value = build(&kind, 1001, None, None);
+        let value = build(&kind, 1001, None, None, None);
         let update = serde_json::from_value(value.clone()).expect("the update should deserialize");
 
         (value, update)
@@ -325,7 +351,7 @@ mod tests {
 
     #[test]
     fn callback_updates_deserialize_with_a_bot_message_in_the_chat() {
-        let value = build(&Kind::Callback("vote:yes".into()), 5, Some(77), None);
+        let value = build(&Kind::Callback("vote:yes".into()), 5, Some(77), None, None);
         let update: Update = serde_json::from_value(value).expect("the update should deserialize");
 
         let UpdateContent::CallbackQuery(query) = update.content else {
@@ -342,7 +368,7 @@ mod tests {
 
     #[test]
     fn negative_chat_ids_build_a_group_with_the_sender() {
-        let value = build(&Kind::Text("hi".into()), 5, Some(-100), None);
+        let value = build(&Kind::Text("hi".into()), 5, Some(-100), None, None);
         let update: Update = serde_json::from_value(value.clone()).expect("the update should deserialize");
 
         assert_eq!(value["message"]["chat"]["type"], "group");
@@ -355,7 +381,7 @@ mod tests {
 
     #[test]
     fn topics_mark_the_message_as_a_forum_topic_message() {
-        let value = build(&Kind::Text("hi".into()), 5, Some(-100), Some(7));
+        let value = build(&Kind::Text("hi".into()), 5, Some(-100), Some(7), None);
         let update: Update = serde_json::from_value(value).expect("the update should deserialize");
 
         let UpdateContent::Message(message) = update.content else {
@@ -368,12 +394,12 @@ mod tests {
 
     #[test]
     fn update_ids_increase_and_raw_ids_are_kept() {
-        let first = build(&Kind::Raw(json!({"x": 1})), 1, None, None);
-        let second = build(&Kind::Raw(json!({"x": 1})), 1, None, None);
+        let first = build(&Kind::Raw(json!({"x": 1})), 1, None, None, None);
+        let second = build(&Kind::Raw(json!({"x": 1})), 1, None, None, None);
 
         assert!(second["update_id"].as_u64() > first["update_id"].as_u64());
         assert_eq!(
-            build(&Kind::Raw(json!({"update_id": 99})), 1, None, None)["update_id"],
+            build(&Kind::Raw(json!({"update_id": 99})), 1, None, None, None)["update_id"],
             99
         );
     }

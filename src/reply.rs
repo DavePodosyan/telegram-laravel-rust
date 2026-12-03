@@ -15,22 +15,23 @@ use crate::context::Context;
 
 type BoxFuture<T> = Pin<Box<dyn Future<Output = laravel::Result<T>> + Send>>;
 
-/// Any keyboard frankenstein offers, so `.keyboard(...)` takes it without wrapping.
+/// Any keyboard frankenstein offers, or a [`Keyboard`](crate::Keyboard), so `.keyboard(...)` takes it without wrapping.
 pub trait IntoReplyMarkup {
-    fn into_reply_markup(self) -> ReplyMarkup;
+    /// The markup to send, or why it can't be built, such as a button whose data doesn't fit.
+    fn into_reply_markup(self) -> laravel::Result<ReplyMarkup>;
 }
 
 impl IntoReplyMarkup for ReplyMarkup {
-    fn into_reply_markup(self) -> ReplyMarkup {
-        self
+    fn into_reply_markup(self) -> laravel::Result<ReplyMarkup> {
+        Ok(self)
     }
 }
 
 macro_rules! into_reply_markup {
     ($($markup:ident),*) => {$(
         impl IntoReplyMarkup for $markup {
-            fn into_reply_markup(self) -> ReplyMarkup {
-                ReplyMarkup::$markup(self)
+            fn into_reply_markup(self) -> laravel::Result<ReplyMarkup> {
+                Ok(ReplyMarkup::$markup(self))
             }
         }
     )*};
@@ -49,7 +50,7 @@ pub struct ReplyBuilder {
     ctx: Context,
     text: String,
     parse_mode: Option<ParseMode>,
-    keyboard: Option<ReplyMarkup>,
+    keyboard: Option<laravel::Result<ReplyMarkup>>,
     silent: bool,
     no_preview: bool,
 }
@@ -76,6 +77,7 @@ impl ReplyBuilder {
         self
     }
 
+    /// Sends `markup` with the message. When it can't be built, awaiting the reply fails before anything is sent.
     pub fn keyboard(mut self, markup: impl IntoReplyMarkup) -> Self {
         self.keyboard = Some(markup.into_reply_markup());
         self
@@ -99,12 +101,13 @@ impl IntoFuture for ReplyBuilder {
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(async move {
+            let keyboard = self.keyboard.transpose()?;
             let params = SendMessageParams::builder()
                 .chat_id(self.ctx.chat_id()?)
                 .maybe_message_thread_id(self.ctx.topic_id())
                 .text(self.text)
                 .maybe_parse_mode(self.parse_mode)
-                .maybe_reply_markup(self.keyboard)
+                .maybe_reply_markup(keyboard)
                 .maybe_disable_notification(self.silent.then_some(true))
                 .maybe_link_preview_options(self.no_preview.then_some(LinkPreviewOptions::DISABLED))
                 .build();

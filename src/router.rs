@@ -1,7 +1,9 @@
 use frankenstein::updates::UpdateContent;
 
+use std::any::type_name;
 use std::collections::HashMap;
 
+use crate::callback_data::{self, CallbackData, invalid_prefix, matches_prefix};
 use crate::conversation::Registered;
 use crate::handler::{ErasedHandler, ErasedMiddleware, Handler, Middleware, erase_handler, erase_middleware};
 use crate::{Context, Conversation};
@@ -12,6 +14,7 @@ pub struct Bot {
     fallback: Option<Route>,
     middleware: Vec<ErasedMiddleware>,
     conversations: HashMap<&'static str, Registered>,
+    prefixes: HashMap<&'static str, String>,
 }
 
 /// A function that declares a bot's handlers.
@@ -23,6 +26,11 @@ enum Kind {
     Command(String),
     Message,
     Callback(String),
+    CallbackData {
+        prefix: &'static str,
+        name: &'static str,
+        decodes: fn(&str) -> laravel::Result<()>,
+    },
     Update,
 }
 
@@ -60,6 +68,7 @@ impl Bot {
             fallback: None,
             middleware: Vec::new(),
             conversations: HashMap::new(),
+            prefixes: HashMap::new(),
         }
     }
 
@@ -103,6 +112,47 @@ impl Bot {
         H: Handler<A>,
     {
         self.add(Kind::Callback(prefix.to_owned()), handler)
+    }
+
+    /// Runs `handler` for a button press carrying a `T`, written by [`Button::data`](crate::Button::data).
+    ///
+    /// The handler reads the value with [`ctx.data::<T>()`](Context::data); `ctx.callback_data()` is
+    /// what follows `PREFIX:`. Data with the prefix that doesn't decode as `T`, such as a button
+    /// from an older version of the type, doesn't match, so later routes and the fallback get it.
+    /// Like [`callback`](Self::callback) routes, it ends the person's conversation.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `T::PREFIX` is empty, contains `:`, or is already used on this bot.
+    pub fn callback_data<T: CallbackData, A>(&mut self, handler: impl Handler<A>) -> &mut Route {
+        self.claim_prefix(T::PREFIX, &format!("bot.callback_data::<{}>(..)", type_name::<T>()));
+
+        let kind = Kind::CallbackData {
+            prefix: T::PREFIX,
+            name: type_name::<T>(),
+            decodes: |data| callback_data::decode::<T>(data).map(drop),
+        };
+
+        self.add(kind, handler)
+    }
+
+    /// Reserves `prefix` for `owner`, so two kinds of buttons never share one.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `prefix` is empty, contains `:`, or another owner claimed it on this bot.
+    pub(crate) fn claim_prefix(&mut self, prefix: &'static str, owner: &str) {
+        if let Some(problem) = invalid_prefix(prefix, owner) {
+            panic!("{problem}");
+        }
+
+        if let Some(other) = self.prefixes.get(prefix) {
+            panic!(
+                "The callback data prefix `{prefix}` is used by both {other} and {owner} on this bot. Give each its own PREFIX so their buttons can be told apart."
+            );
+        }
+
+        self.prefixes.insert(prefix, owner.to_owned());
     }
 
     /// Runs `handler` for an update of any kind.
@@ -250,6 +300,28 @@ impl Route {
 
                 (None, Some(data.to_owned()))
             }
+            Kind::CallbackData { prefix, name, decodes } => {
+                let UpdateContent::CallbackQuery(query) = &ctx.update().content else {
+                    return None;
+                };
+                let data = query.data.as_deref().filter(|data| matches_prefix(prefix, data))?;
+
+                if let Err(error) = decodes(data) {
+                    tracing::debug!(
+                        bot = ctx.bot_name(),
+                        data,
+                        r#type = name,
+                        error = %error,
+                        "Telegram callback data has the prefix of a typed route but doesn't decode; trying later routes"
+                    );
+
+                    return None;
+                }
+
+                let rest = data[prefix.len()..].strip_prefix(':').unwrap_or_default();
+
+                (None, Some(rest.to_owned()))
+            }
             Kind::Update => (None, None),
         };
 
@@ -260,7 +332,11 @@ impl Route {
             middleware: self.middleware.clone(),
             command_args,
             callback_data,
-            interrupts: self.ends_conversation || matches!(self.kind, Kind::Command(_) | Kind::Callback(_)),
+            interrupts: self.ends_conversation
+                || matches!(
+                    self.kind,
+                    Kind::Command(_) | Kind::Callback(_) | Kind::CallbackData { .. }
+                ),
         })
     }
 }
@@ -799,6 +875,67 @@ mod tests {
         let found = bot.find(&context(&app, callback(Some("x:1"))), USERNAME).unwrap();
         assert_eq!(found.callback_data.as_deref(), Some("x:1"));
         assert!(!matches(&bot, &context(&app, callback(None))));
+    }
+
+    #[derive(Serialize, Deserialize)]
+    struct Pick {
+        id: u32,
+    }
+
+    impl CallbackData for Pick {
+        const PREFIX: &'static str = "pick";
+    }
+
+    #[derive(Serialize, Deserialize)]
+    struct Refresh;
+
+    impl CallbackData for Refresh {
+        const PREFIX: &'static str = "refresh";
+    }
+
+    #[laravel::test(app = app)]
+    async fn typed_routes_match_decodable_data_and_interrupt(app: Application) {
+        let mut bot = Bot::new();
+        bot.callback_data::<Pick, _>(tagged);
+        bot.callback_data::<Refresh, _>(tagged);
+
+        let found = bot.find(&context(&app, callback(Some("pick:5"))), USERNAME).unwrap();
+        assert_eq!(found.callback_data.as_deref(), Some("5"));
+        assert!(found.interrupts);
+
+        let found = bot.find(&context(&app, callback(Some("refresh"))), USERNAME).unwrap();
+        assert_eq!(found.callback_data.as_deref(), Some(""));
+
+        for data in ["pick:x", "pick", "picks:5", "refresh:1"] {
+            assert!(!matches(&bot, &context(&app, callback(Some(data)))), "{data}");
+        }
+        assert!(!matches(&bot, &context(&app, message("pick:5"))));
+    }
+
+    #[test]
+    fn claiming_an_invalid_prefix_panics() {
+        for prefix in ["", "a:b"] {
+            let message = std::panic::catch_unwind(|| {
+                Bot::new().claim_prefix(prefix, "the test");
+            })
+            .expect_err(prefix);
+            let message = message.downcast_ref::<String>().unwrap();
+
+            assert!(
+                message.contains(&format!(
+                    "prefix `{prefix}` of `the test` must be non-empty and contain no `:`"
+                )),
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "The callback data prefix `pick` is used by both the menu and the route on this bot")]
+    fn claiming_a_prefix_twice_panics() {
+        let mut bot = Bot::new();
+        bot.claim_prefix("pick", "the menu");
+        bot.claim_prefix("pick", "the route");
     }
 
     #[laravel::test(app = app)]

@@ -174,18 +174,19 @@ pub(crate) fn matches_prefix(prefix: &str, data: &str) -> bool {
 }
 
 fn check_prefix<T: CallbackData>() -> laravel::Result<()> {
-    if T::PREFIX.is_empty() || T::PREFIX.contains(':') {
-        return Err(laravel::abort_with(
-            500,
-            format!(
-                "The callback data prefix `{}` of `{}` must be non-empty and contain no `:`. Pick a short name such as `vote`.",
-                T::PREFIX,
-                type_name::<T>(),
-            ),
-        ));
+    match invalid_prefix(T::PREFIX, type_name::<T>()) {
+        Some(problem) => Err(laravel::abort_with(500, problem)),
+        None => Ok(()),
     }
+}
 
-    Ok(())
+/// Explains what's wrong with `owner`'s `prefix`, or `None` when it is usable.
+pub(crate) fn invalid_prefix(prefix: &str, owner: &str) -> Option<String> {
+    (prefix.is_empty() || prefix.contains(':')).then(|| {
+        format!(
+            "The callback data prefix `{prefix}` of `{owner}` must be non-empty and contain no `:`. Pick a short name such as `vote`."
+        )
+    })
 }
 
 /// Why a value couldn't be written as, or read from, callback data.

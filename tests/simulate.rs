@@ -209,7 +209,7 @@ async fn simulated_updates_need_the_fake(app: Application) {
 }
 
 #[laravel::test(app = app)]
-#[should_panic(expected = "Call .text(..), .callback(..) or .update(..) before awaiting.")]
+#[should_panic(expected = "Call .text(..), .callback(..), .tap(..) or .update(..) before awaiting.")]
 async fn simulated_updates_need_content(app: Application) {
     app.swap(Telegram::fake());
 

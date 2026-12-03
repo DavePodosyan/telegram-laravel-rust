@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use frankenstein::types::{MaybeInaccessibleMessage, Message, User};
 use frankenstein::updates::{Update, UpdateContent};
 
+use crate::callback_data::{self, CallbackData};
 use crate::client::Client;
 use crate::conversation::{ConversationKey, Intent, store};
 use crate::reply::{AnswerCallbackBuilder, ReplyBuilder};
@@ -86,6 +87,21 @@ impl Context {
 
     pub fn callback_data(&self) -> Option<&str> {
         self.0.callback_data.as_deref()
+    }
+
+    /// Reads the pressed button's data as a `T`, written by [`Button::data`](crate::Button::data).
+    ///
+    /// Fails with a hint when the update isn't a button press with data, or the data isn't a `T`.
+    pub fn data<T: CallbackData>(&self) -> laravel::Result<T> {
+        let UpdateContent::CallbackQuery(query) = &self.0.update.content else {
+            return Err(self.missing("has no callback data", "ctx.data()"));
+        };
+        let data = query
+            .data
+            .as_deref()
+            .ok_or_else(|| self.missing("has no callback data", "ctx.data()"))?;
+
+        callback_data::decode(data)
     }
 
     /// The user behind the update: a message's sender, or the user who pressed, queried, paid, joined, voted or reacted.
