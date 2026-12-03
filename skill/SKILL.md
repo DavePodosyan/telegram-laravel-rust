@@ -15,6 +15,8 @@ Locate the docs directory:
 .agents/skills/telegram-laravel/scripts/docs-path.sh
 ```
 
+The script needs `sh` and `python3`. Without them, the docs are the `docs/` directory of the crate under `~/.cargo/registry/src/*/telegram-laravel-*`.
+
 | Topic | Guide |
 | --- | --- |
 | Setup, `.env` variables, the webhook route, slow handlers | `installation.md` |
@@ -45,7 +47,7 @@ Laravel Rust itself (container, queues, cache, storage, config) is documented in
 | Code that sends outside an update (jobs, commands) | Where the framework puts it (`src/jobs/`, `src/console/`), using `Inject<Telegram>` |
 | Feature tests | `tests/`, by domain (`tests/telegram.rs`, or `tests/shop.rs` as it grows) |
 
-Start route files and handler modules with `use telegram_laravel::prelude::*;`. Every Bot API type and method is under `telegram_laravel::api` (frankenstein, re-exported).
+Declare `src/telegram/` with `pub mod telegram;` in `src/lib.rs` (or `mod telegram;` in `src/main.rs` if there is no `lib.rs`), next to `pub mod routes;`, and each handler module in `src/telegram/mod.rs`. Start route files and handler modules with `use telegram_laravel::prelude::*;`. Every Bot API type and method is under `telegram_laravel::api` (frankenstein, re-exported).
 
 ## 3. Core Patterns
 
@@ -71,11 +73,97 @@ pub async fn start(ctx: Context) -> laravel::Result<()> {
 
 Keep handlers short: reply, then hand slow work to a queued job. A webhook request has 30 seconds, and Telegram resends an update that fails.
 
-**Buttons.** Put a typed value on a button instead of a hand-built string. Implement `CallbackData` with a short `CallbackData::PREFIX` (no `:`), build buttons with `Button::data`, route taps with `bot.callback_data::<T, _>(handler)`, and read the value with `ctx.data::<T>()?`. Edit the tapped message with `ctx.edit(text)`. Never change a `PREFIX`, rename a variant or reorder fields: old buttons stay in chats (`buttons.md`, "Changing a type").
+**Middleware.** A middleware is `async fn(ctx: Context, next: Next) -> laravel::Result<()>`, then up to 8 `Inject<T>` arguments. It calls `next.run(ctx).await` to go on; returning without calling it stops the update. `ctx.set(value)` shares a value with later handlers, which read it with `ctx.get::<T>()?`.
 
-**Menus.** For a message whose text and buttons change in place (settings, pickers), implement `Menu::render` and `Menu::tap`, register it with `bot.menu::<M>()`, and open it with the ready-made `open::<M>` handler or `ctx.open(value)`. Its state is saved in the cache, so derive `Serialize` and `Deserialize`.
+**Buttons.** Put a typed value on a button instead of a hand-built string. A `CallbackData` type derives `Serialize` and `Deserialize` and sets a short `CallbackData::PREFIX` (no `:`). Build buttons with `Button::data`, send them with `ctx.reply(..).keyboard(keyboard)`, route taps with `bot.callback_data::<T, _>(handler)`, and read the value with `ctx.data::<T>()?`. Never change a `PREFIX`, rename a variant or reorder fields: old buttons stay in chats (`buttons.md`, "Changing a type").
 
-**Conversations.** For "ask, wait for the answer, ask again", implement `Conversation::start` and `Conversation::handle`, each returning `Flow::Wait`, `Flow::End` or `Flow::Pass`. Register it with `bot.conversation::<C>()`, and begin it with the ready-made `start::<C>` handler or `ctx.start(value)`. Keep the step in a field, usually an enum. Commands and button routes interrupt a conversation unless it sets `Conversation::CAPTURES_EVERYTHING`.
+```rust
+let keyboard = Keyboard::new().row([Button::data("Yes", Vote::Yes), Button::data("No", Vote::No)]);
+ctx.reply("Ship it?").keyboard(keyboard).await?;
+```
+
+Edit the tapped message with `ctx.edit(text)`. The edit drops the message's buttons unless you pass them again with `.keyboard(..)`.
+
+**Menus.** For a message whose text and buttons change in place (settings, pickers), implement `Menu::render` and `Menu::tap`, register it with `bot.menu::<M>()`, and open it with the ready-made `open::<M>` handler (which needs `M: Default`) or `ctx.open(value)`. Its state is saved in the cache, so derive `Serialize` and `Deserialize`. `tap` returns `MenuFlow::Stay` to redraw, or `MenuFlow::Close` to remove the buttons.
+
+```rust
+use serde::{Deserialize, Serialize}; // serde with the "derive" feature
+
+#[derive(Default, Serialize, Deserialize)]
+pub struct Counter {
+    count: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+pub enum CounterAction {
+    Add,
+}
+
+impl CallbackData for CounterAction {
+    const PREFIX: &'static str = "counter";
+}
+
+impl Menu for Counter {
+    const NAME: &'static str = "counter";
+    type Action = CounterAction;
+
+    fn render(&self) -> View<CounterAction> {
+        View::new(format!("Count: {}", self.count)).row([action("+1", CounterAction::Add)])
+    }
+
+    async fn tap(&mut self, _ctx: Context, action: CounterAction) -> laravel::Result<MenuFlow> {
+        match action {
+            CounterAction::Add => self.count += 1,
+        }
+
+        Ok(MenuFlow::Stay)
+    }
+}
+```
+
+**Conversations.** For "ask, wait for the answer, ask again", implement `Conversation::start` and `Conversation::handle`, each returning `Flow::Wait`, `Flow::End` or `Flow::Pass`. Register it with `bot.conversation::<C>()`, and begin it with the ready-made `start::<C>` handler (which needs `C: Default`) or `ctx.start(value)`. Keep the step in a field, usually an enum. Commands and button routes interrupt a conversation unless it sets `Conversation::CAPTURES_EVERYTHING`; implement the optional `Conversation::ended` to react when it stops without `Flow::End`.
+
+```rust
+#[derive(Default, Serialize, Deserialize)]
+pub struct Signup {
+    step: Step,
+    name: String,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+enum Step {
+    #[default]
+    Name,
+    Email,
+}
+
+impl Conversation for Signup {
+    const NAME: &'static str = "signup";
+
+    async fn start(&mut self, ctx: Context) -> laravel::Result<Flow> {
+        ctx.reply("What's your name?").await?;
+
+        Ok(Flow::Wait)
+    }
+
+    async fn handle(&mut self, ctx: Context) -> laravel::Result<Flow> {
+        let text = ctx.text().unwrap_or_default();
+
+        match self.step {
+            Step::Name => {
+                self.name = text.to_owned();
+                self.step = Step::Email;
+                ctx.reply("And your email?").await?;
+                Ok(Flow::Wait)
+            }
+            Step::Email => {
+                ctx.reply(format!("Thanks, {}!", self.name)).await?;
+                Ok(Flow::End)
+            }
+        }
+    }
+}
+```
 
 **Sending outside a handler.** Ask for the `Telegram` service with `Inject<Telegram>`. It dereferences to the `default` bot's client; `telegram.bot("admin")` picks another. Import `telegram_laravel::api::AsyncTelegramApi` to call Bot API methods.
 
@@ -91,7 +179,7 @@ match ctx.reply("Your order shipped").await {
 
 **Payments.** Only Telegram Stars. Implement `Payload` for what is sold (with its own `Payload::PREFIX`), send it with `ctx.invoice(title, description, &payload, stars)`, check it with `bot.pre_checkout::<T, _>(check)` (return `Err(decline("Sold out"))` to refuse), and deliver it with `bot.paid::<T, _>(deliver)`. Grant only in the `paid` route, keyed on `ctx.payment()?.telegram_payment_charge_id` so a resent update can't grant twice. Register `/paysupport`.
 
-**Files.** `ctx.file()` finds the file in a message (the largest photo size), and `ctx.download(&file.id)` fetches its bytes, up to Telegram's 20 MB. Store them with the framework's storage.
+**Files.** `ctx.file()` returns `Option<FileRef>`: the file in a message (the largest photo size), or `None` when there is none. Then `ctx.download(&file.id)` fetches its bytes, up to Telegram's 20 MB. Store them with the framework's storage.
 
 **Configuration.** The token and secrets come from `.env` (`TELEGRAM_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`; `TELEGRAM_<NAME>_*` for named bots). Handlers can't take `Section<T>` arguments; read app settings with `laravel::config().section::<T>()`.
 

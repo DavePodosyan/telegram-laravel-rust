@@ -1,6 +1,13 @@
+mod common;
+#[path = "skill/sketches.rs"]
+mod sketches;
+
 use std::path::Path;
 use std::process::Command;
 
+use common::configure;
+use sketches::{Counter, CounterAction, Signup};
+use telegram_laravel::TelegramServiceProvider;
 use telegram_laravel::api::AsyncTelegramApi;
 use telegram_laravel::prelude::*;
 use telegram_laravel::testing::__skill_files;
@@ -79,6 +86,18 @@ const APIS: &[&str] = &[
     "bot.callback_data::<T, _>(handler)",
     "ctx.data::<T>()",
     "ctx.edit(text)",
+    "Keyboard::new().row([",
+    "ctx.reply(..).keyboard(keyboard)",
+    "async fn(ctx: Context, next: Next) -> laravel::Result<()>",
+    "next.run(ctx).await",
+    "ctx.set(value)",
+    "ctx.get::<T>()?",
+    "View::new(",
+    "action(\"+1\", CounterAction::Add)",
+    "`MenuFlow::Stay`",
+    "`MenuFlow::Close`",
+    "`Conversation::ended`",
+    "`Option<FileRef>`",
     "`Menu::render`",
     "`Menu::tap`",
     "bot.menu::<M>()",
@@ -174,7 +193,11 @@ where
     let _ = (T::PREFIX, P::PREFIX, C::CAPTURES_EVERYTHING);
     let _ = (M::render, M::tap, C::start, C::handle);
     let _ = [Flow::Wait, Flow::End, Flow::Pass];
-    let _ = Keyboard::new().row([Button::data("Yes", T::default())]);
+    let _ = [MenuFlow::Stay, MenuFlow::Close];
+    let _ = C::ended;
+    let _: View<T> = View::new("Pick one").row([action("Yes", T::default())]);
+    let keyboard = Keyboard::new().row([Button::data("Yes", T::default())]);
+    ctx.reply("Ship it?").keyboard(keyboard).await?;
 
     ctx.from()?;
     ctx.set(42_u32);
@@ -186,7 +209,8 @@ where
     ctx.start(C::default()).await?;
     ctx.invoice("Pro", "30 days of Pro", &payload, 250).await?;
     let _ = &ctx.payment()?.telegram_payment_charge_id;
-    if let Some(file) = ctx.file() {
+    let file: Option<telegram_laravel::FileRef> = ctx.file();
+    if let Some(file) = file {
         ctx.download(&file.id).await?;
     }
     if let Err(error) = ctx.reply("Hi").await
@@ -287,4 +311,86 @@ fn docs_path_script_finds_the_docs() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let docs = String::from_utf8(output.stdout).unwrap();
     assert!(Path::new(docs.trim()).join("installation.md").is_file(), "{docs}");
+}
+
+fn sketch_routes(bot: &mut Bot) {
+    bot.menu::<Counter>();
+    bot.conversation::<Signup>();
+
+    bot.command("counter", open::<Counter>);
+    bot.command("signup", start::<Signup>);
+    bot.command("ask", sketches::ask);
+}
+
+fn sketching() -> Application {
+    configure(TelegramServiceProvider::routes(sketch_routes)).create()
+}
+
+/// The skill's code blocks with the given marker, one per line with indentation dropped.
+fn sketches_marked(marker: &str) -> Vec<String> {
+    skill_md()
+        .split("```rust\n")
+        .skip(1)
+        .filter_map(|rest| rest.split_once("```").map(|(block, _)| block))
+        .filter(|block| block.contains(marker))
+        .map(unindent)
+        .collect()
+}
+
+fn unindent(code: &str) -> String {
+    code.lines().map(str::trim).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn skill_sketches_are_the_compiled_ones() {
+    let compiled = unindent(include_str!("skill/sketches.rs"));
+
+    for marker in ["impl Menu for", "impl Conversation for", "Keyboard::new()"] {
+        let sketches = sketches_marked(marker);
+
+        assert_eq!(sketches.len(), 1, "SKILL.md has one sketch with `{marker}`");
+        assert!(
+            compiled.contains(&sketches[0]),
+            "tests/skill/sketches.rs doesn't match SKILL.md's sketch with `{marker}`"
+        );
+    }
+}
+
+#[laravel::test(app = sketching)]
+async fn menu_sketch_counts_taps(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/counter").await;
+    app.telegram().tap(CounterAction::Add).await;
+
+    telegram.assert_sent("sendMessage", |p| p["text"] == "Count: 0");
+    telegram.assert_sent("editMessageText", |p| p["text"] == "Count: 1");
+}
+
+#[laravel::test(app = sketching)]
+async fn conversation_sketch_asks_twice(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/signup").await;
+    app.telegram().text("Ada").await;
+    app.telegram().text("ada@example.com").await;
+
+    telegram.assert_sent("sendMessage", |p| p["text"] == "What's your name?");
+    telegram.assert_sent("sendMessage", |p| p["text"] == "And your email?");
+    telegram.assert_sent("sendMessage", |p| p["text"] == "Thanks, Ada!");
+    assert!(app.telegram().conversation::<Signup>().await.is_none());
+}
+
+#[laravel::test(app = sketching)]
+async fn buttons_sketch_sends_a_keyboard(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/ask").await;
+
+    telegram.assert_sent("sendMessage", |p| {
+        p["text"] == "Ship it?"
+            && p["reply_markup"]["inline_keyboard"][0]
+                .as_array()
+                .is_some_and(|row| row.len() == 2)
+    });
 }
