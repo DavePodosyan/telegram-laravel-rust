@@ -13,7 +13,7 @@ use telegram_laravel::prelude::*;
 #[derive(Default, Serialize, Deserialize)]
 pub struct Signup {
     step: SignupStep,
-    name: String,
+    pub name: String,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -114,7 +114,7 @@ pub async fn checkout(ctx: Context) -> laravel::Result<()> {
 }
 ```
 
-`ctx.start` runs the conversation's `start` right away, inside the current handler, and so behind the current handler's middleware. If the person already has a conversation in this chat, it ends with `Ended::Replaced` first. This holds even when the new conversation ends at once, by returning `Flow::End` or `Flow::Pass` from `start`: the old one is still replaced, and nothing new is saved.
+`ctx.start` runs the conversation's `start` right away, inside the current handler, and so behind the current handler's middleware. If the person already has a conversation in this chat, it ends with `Ended::Replaced`, but only after the handler has returned without an error, because starts and ends are applied once the update has succeeded. So the new conversation's first message is sent before anything the old one's `ended` sends. The old one is replaced even when the new conversation ends at once, by returning `Flow::End` or `Flow::Pass` from `start`, and then nothing new is saved.
 
 `ctx.start` fails with a hint, instead of panicking, when the conversation isn't registered on this bot, or when the update has no sender or no chat.
 
@@ -167,7 +167,11 @@ impl Conversation for Questionnaire {
     }
 
     async fn handle(&mut self, ctx: Context) -> laravel::Result<Flow> {
-        let text = ctx.text().unwrap_or_default();
+        let Some(text) = ctx.text() else {
+            ctx.reply("Please answer with text.").await?;
+
+            return Ok(Flow::Wait);
+        };
 
         if text == "/help" {
             return Ok(Flow::Pass);
@@ -194,13 +198,20 @@ To make people answer something before anything else, write a middleware that st
 
 ```rust
 pub async fn require_profile(ctx: Context, next: Next, profiles: Inject<Profiles>) -> laravel::Result<()> {
-    if ctx.conversation_active().await? || profiles.has(ctx.from()?.id).await? {
+    let Ok(user_id) = ctx.from().map(|user| user.id) else {
+        return next.run(ctx).await;
+    };
+    let can_converse = ctx.message().is_some() || ctx.callback_data().is_some();
+
+    if !can_converse || ctx.conversation_active().await? || profiles.has(user_id).await? {
         return next.run(ctx).await;
     }
 
     ctx.start(Questionnaire::default()).await
 }
 ```
+
+The gate only stops messages and button taps that have a sender. Middleware registered at the top also sees edits, member changes and channel posts, which can't have a conversation, so `ctx.start` would fail on each of them.
 
 `ctx.conversation_active()` is `true` while the person's conversation is answering this update. The check matters: the gate wraps the questionnaire's own steps too, and starting a conversation that is already handling the update is an error, so without the check the gate would fail on every answer.
 
@@ -219,7 +230,7 @@ bot.command("start", commands::start);
 - The call beats the returned `Flow`. A step that calls `ctx.end_conversation()` and returns `Flow::Wait` ends. A step that calls `ctx.start(Checkout::default())` and returns `Flow::Wait` hands over to `Checkout`, and the old struct isn't saved again.
 - With several calls in one update, the last one wins.
 - A conversation that ends or hands over from its own step, or from middleware wrapping its steps, doesn't get `ended`. It chose to end, and it still has `&mut self` to clean up before it returns.
-- `ctx.start` always replaces the person's current conversation, and `ended(Replaced)` runs for it, unless it is the conversation handing over from its own step.
+- `ctx.start` always replaces the person's current conversation, and `ended(Replaced)` runs for it, unless it is the conversation handing over from its own step. `ended` runs once the update has succeeded, after the new conversation's `start`.
 - `ctx.start` sends its first message right away, but saving the new conversation waits until the update has succeeded.
 - An error anywhere in the update discards every recorded start and end. The saved state stays as it was before the update, so the person can answer again. Messages already sent stay sent.
 - Starting the conversation that is already handling the update, which has the same `NAME`, is an error with a hint.
@@ -271,11 +282,15 @@ State lives in the app's cache, so whatever `CACHE_STORE` the app uses applies. 
 
 Use a store that every server can reach, such as `database` or `redis`, when the app runs on more than one server. With the in-memory store each server has its own conversations, and an update that reaches another server finds none.
 
-A bot with no registered conversations does no extra cache work.
+A bot with no registered conversations does no extra cache work, unless a handler calls `ctx.conversation_active()`, which reads the cache.
+
+If the cache store fails while an update takes the person's lock or loads their conversation, the webhook answers `503 Service Unavailable` and logs the error at error level, and Telegram sends the update again later. A cache outage delays updates instead of losing them. Errors from handlers and steps still answer `200`, as before.
 
 ## One update at a time
 
-Two updates for the same person's conversation never run at once. The second waits for the first, using a cache lock named like the key with `:lock` added. The lock is held for at most 30 seconds, the length of the route timeout. An update that can't get the lock within 25 seconds is answered `503 Service Unavailable`. Telegram sends it again later, so the answer isn't lost. This is the only time the webhook doesn't answer `200` for an update it understood. Under the test fake, that `503` carries the `x-telegram-laravel-error` header.
+Two updates for the same person's conversation never run at once. The second waits for the first, using a cache lock named like the key with `:lock` added. The lock is held for at most 30 seconds, the length of the route timeout. An update that can't get the lock within 25 seconds is answered `503 Service Unavailable`. Telegram sends it again later, so the answer isn't lost. Under the test fake, that `503` carries the `x-telegram-laravel-error` header.
+
+Waiting for the lock counts against the request's 30-second timeout. An update that waited 10 seconds has 20 left to run. See [slow handlers](installation.md#slow-handlers).
 
 ## Changing a struct
 
@@ -306,7 +321,7 @@ async fn signing_up_asks_for_name_then_age(app: Application) {
 }
 ```
 
-`conversation::<C>()` reads the saved state for the update builder's bot, sender and chat. It uses the same defaults as sending, so it finds the person sending as `from` in `chat`. It returns `None` when nothing is saved, and panics with a hint when a different conversation is active, naming it. Fields you read in a test need to be visible to it, so declare the conversation `pub` or keep the test in the same module.
+`conversation::<C>()` reads the saved state for the update builder's bot, sender and chat. It uses the same defaults as sending, so it finds the person sending as `from` in `chat`. It returns `None` when nothing is saved, and panics with a hint when a different conversation is active, naming it. Fields you read in a test need to be visible to it, so make those fields `pub`, as `Signup` does with `name`, or keep the test in the same module.
 
 To test a timeout, travel past it:
 

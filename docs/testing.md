@@ -98,10 +98,13 @@ Assertions panic with `Telegram assertions need the fake. Swap it in first: let 
 
 ```rust
 app.telegram().text("/signup").await;
+app.telegram().text("Dav").await;
 
 let signup = app.telegram().conversation::<Signup>().await.expect("signup is active");
-assert_eq!(signup.name, "");
+assert_eq!(signup.name, "Dav");
 ```
+
+The test reads `signup.name`, so that field must be `pub`, or the test must sit in the conversation's module.
 
 ## Setting responses
 

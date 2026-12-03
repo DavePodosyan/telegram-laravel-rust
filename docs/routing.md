@@ -42,7 +42,7 @@ Each method returns the `Route`, so you can chain `.when(...)` onto it. `.ends_c
 | `.when(predicate)` | Narrows the route. See below. |
 | `.ends_conversation()` | When the route matches, it ends the person's [conversation](conversations.md) and runs, the way a command or callback route does. |
 
-A person in a conversation has their messages and button taps go to the conversation first. A matching `command` or `callback` route, or one marked `ends_conversation()`, ends the conversation and runs. A `message`, `update` or fallback route doesn't run for that update: the conversation answers it instead. See [conversations](conversations.md).
+A person in a conversation has their messages and button taps go to the conversation first. A matching `command` or `callback` route, or one marked `ends_conversation()`, ends the conversation and runs. A `message`, `update` or fallback route doesn't run for that update: the conversation answers it instead, unless it passes the update on with [`Flow::Pass`](conversations.md#capturing-everything). See [conversations](conversations.md).
 
 ## Matching rules
 
