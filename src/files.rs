@@ -7,6 +7,7 @@ pub enum FileKind {
     Photo,
     /// A file sent as a document.
     Document,
+    /// A video.
     Video,
     /// A music file.
     Audio,
@@ -16,6 +17,7 @@ pub enum FileKind {
     VideoNote,
     /// A GIF or silent looping video.
     Animation,
+    /// A sticker: a still image, an animated sticker or a video sticker.
     Sticker,
 }
 
@@ -29,6 +31,7 @@ pub struct FileRef {
     pub unique_id: String,
     /// The file's size in bytes, when Telegram says.
     pub size: Option<u64>,
+    /// What kind of media the file came from.
     pub kind: FileKind,
 }
 
