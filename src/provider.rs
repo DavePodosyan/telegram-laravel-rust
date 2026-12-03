@@ -80,6 +80,7 @@ impl ServiceProvider for TelegramServiceProvider {
             .collect::<HashMap<_, _>>();
 
         app.instance(Routers(routers));
+        app.discover(env!("CARGO_CRATE_NAME"));
         app.routing().api(|route| {
             route.post("/telegram/{bot}/webhook", webhook);
         });

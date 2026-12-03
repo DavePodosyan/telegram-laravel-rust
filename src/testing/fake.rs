@@ -196,6 +196,9 @@ pub(crate) struct FakeState {
     failures: Mutex<HashMap<(Option<String>, String), Failure>>,
     next_message_id: Mutex<i32>,
     messages: Mutex<Vec<SentMessage>>,
+    next_update_id: Mutex<i64>,
+    /// Updates waiting for a bot's `getUpdates`, by bot.
+    queued: Mutex<Vec<(String, Value)>>,
 }
 
 impl FakeState {
@@ -211,6 +214,38 @@ impl FakeState {
         let mut id = self.next_message_id.lock().unwrap();
         *id += 1;
         *id
+    }
+
+    pub(crate) fn next_update_id(&self) -> i64 {
+        let mut id = self.next_update_id.lock().unwrap();
+        *id += 1;
+        *id
+    }
+
+    /// Queues `update` for the bot's next `getUpdates`.
+    pub(crate) fn enqueue(&self, bot: &str, update: Value) {
+        self.queued.lock().unwrap().push((bot.to_owned(), update));
+    }
+
+    /// The bot's queued updates from `offset` on, as Telegram answers `getUpdates`. An offset
+    /// confirms, and forgets, the updates before it.
+    fn updates(&self, bot: &str, params: &Value) -> Value {
+        let mut queued = self.queued.lock().unwrap();
+        let id = |update: &Value| update["update_id"].as_i64().unwrap_or_default();
+
+        if let Some(offset) = params["offset"].as_i64() {
+            queued.retain(|(owner, update)| owner != bot || id(update) >= offset);
+        }
+
+        let limit = params["limit"].as_u64().map_or(usize::MAX, |limit| limit as usize);
+        let updates = queued
+            .iter()
+            .filter(|(owner, _)| owner == bot)
+            .map(|(_, update)| update.clone())
+            .take(limit)
+            .collect();
+
+        Value::Array(updates)
     }
 
     /// The recorded calls to `method`, for one bot or all of them.
@@ -326,6 +361,12 @@ impl FakeState {
 
         if let Some(result) = self.responses.lock().unwrap().get(method) {
             return Ok(result.clone());
+        }
+
+        match method {
+            "getUpdates" => return Ok(self.updates(bot, &call.params)),
+            "getWebhookInfo" => return Ok(json!({ "url": "" })),
+            _ => {}
         }
 
         if call.internal && method == "getMe" {

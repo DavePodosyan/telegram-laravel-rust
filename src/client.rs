@@ -77,10 +77,15 @@ impl Transport for UnavailableTransport {
     }
 }
 
-/// The text to show for a failed request: Telegram's description for API errors, not their `Debug` form.
+/// The text to show for a failed request: Telegram's description for API errors, not their `Debug`
+/// form. Request URLs are left out, since they carry the bot's token.
 pub(crate) fn describe(error: &frankenstein::Error) -> String {
     match error {
         frankenstein::Error::Api(response) => response.description.clone(),
+        frankenstein::Error::HttpReqwest(http) => match http.url() {
+            Some(url) => error.to_string().replace(url.as_str(), "the Bot API"),
+            None => error.to_string(),
+        },
         error => error.to_string(),
     }
 }

@@ -11,7 +11,7 @@ use frankenstein::updates::Update;
 use crate::config::TelegramConfig;
 use crate::conversation::store::{self, ConversationKey};
 use crate::menu::store::{self as menu_store, MenuKey};
-use crate::testing::fake::Tapped;
+use crate::testing::fake::{FakeState, Tapped};
 use crate::{CallbackData, Conversation, Menu, Telegram, callback_data};
 
 const SECRET_HEADER: &str = "x-telegram-bot-api-secret-token";
@@ -253,19 +253,39 @@ fn build(kind: &Kind, from: u64, chat: Option<i64>, topic: Option<i32>, tapped: 
     update
 }
 
-impl<'a> IntoFuture for UpdateBuilder<'a> {
-    type Output = TestResponse;
-    type IntoFuture = Pin<Box<dyn Future<Output = TestResponse> + Send + 'a>>;
+impl UpdateBuilder<'_> {
+    /// Queues the update for the bot's next `getUpdates` instead of posting it, for testing
+    /// `telegram:run`, and returns its `update_id`. Each fake numbers its queued updates from `1`.
+    ///
+    /// # Panics
+    ///
+    /// Panics without the fake or an update, or when the bot isn't registered.
+    pub async fn enqueue(self) -> i64 {
+        let telegram = self.app.resolve::<Telegram>().await;
+        let (fake, mut update) = self.prepare(&telegram, "enqueueing");
+        let has_id = matches!(&self.kind, Some(Kind::Raw(raw)) if raw.get("update_id").is_some());
 
-    fn into_future(self) -> Self::IntoFuture {
-        let Some(kind) = self.kind else {
+        if !has_id {
+            update["update_id"] = fake.next_update_id().into();
+        }
+
+        let id = update["update_id"].as_i64().unwrap_or_default();
+        fake.enqueue(&self.bot, update);
+
+        id
+    }
+
+    /// The update JSON, after checking there is one, that its bot is registered, that the fake is
+    /// in, and that frankenstein can read it.
+    fn prepare<'t>(&self, telegram: &'t Telegram, action: &str) -> (&'t FakeState, Value) {
+        let Some(kind) = &self.kind else {
             panic!(
-                "app.telegram() has no update to send. Call .text(..), .callback(..), .tap(..) or .update(..) before awaiting."
+                "app.telegram() has no update to send. Call .text(..), .callback(..), .tap(..) or .update(..) before {action}."
             );
         };
         let config = self.app.config().section::<TelegramConfig>();
 
-        let Some(bot) = config.bot(&self.bot) else {
+        if config.bot(&self.bot).is_none() {
             let registered = config
                 .bots
                 .iter()
@@ -277,32 +297,48 @@ impl<'a> IntoFuture for UpdateBuilder<'a> {
                 "The Telegram bot `{}` isn't registered. Registered bots: {registered}.",
                 self.bot
             );
+        }
+
+        // Without the fake, handler errors become silent 200s and requests could reach Telegram.
+        let Some(fake) = &telegram.fake else {
+            panic!("app.telegram() needs the fake. Swap it in first: let telegram = app.swap(Telegram::fake());");
         };
-        let secret = bot.webhook_secret().map(str::to_owned);
+
+        let tapped = match kind {
+            Kind::Tap(data) => fake.tap_target(&self.bot, self.chat.unwrap_or(self.from as i64), self.topic, data),
+            _ => None,
+        };
+        let update = build(kind, self.from, self.chat, self.topic, tapped.as_ref());
+
+        if !self.allow_errors
+            && let Err(error) = serde_json::from_value::<Update>(update.clone())
+        {
+            panic!(
+                "The simulated update isn't a Telegram update this version of frankenstein understands: {error}\n\nUpdate: {}\n\nCall .allow_errors() to send it anyway.",
+                pretty(&update)
+            );
+        }
+
+        (fake, update)
+    }
+}
+
+impl<'a> IntoFuture for UpdateBuilder<'a> {
+    type Output = TestResponse;
+    type IntoFuture = Pin<Box<dyn Future<Output = TestResponse> + Send + 'a>>;
+
+    fn into_future(self) -> Self::IntoFuture {
         let app = self.app;
 
         Box::pin(async move {
             let telegram = app.resolve::<Telegram>().await;
-
-            // Without the fake, handler errors become silent 200s and requests could reach Telegram.
-            let Some(fake) = &telegram.fake else {
-                panic!("app.telegram() needs the fake. Swap it in first: let telegram = app.swap(Telegram::fake());");
-            };
-
-            let tapped = match &kind {
-                Kind::Tap(data) => fake.tap_target(&self.bot, self.chat.unwrap_or(self.from as i64), self.topic, data),
-                _ => None,
-            };
-            let update = build(&kind, self.from, self.chat, self.topic, tapped.as_ref());
-
-            if !self.allow_errors
-                && let Err(error) = serde_json::from_value::<Update>(update.clone())
-            {
-                panic!(
-                    "The simulated update isn't a Telegram update this version of frankenstein understands: {error}\n\nUpdate: {}\n\nCall .allow_errors() to post it anyway.",
-                    pretty(&update)
-                );
-            }
+            let (_, update) = self.prepare(&telegram, "awaiting");
+            let secret = app
+                .config()
+                .section::<TelegramConfig>()
+                .bot(&self.bot)
+                .and_then(|bot| bot.webhook_secret())
+                .map(str::to_owned);
 
             let mut request = app.post(format!("/api/telegram/{}/webhook", self.bot));
 
