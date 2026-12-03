@@ -201,7 +201,8 @@ impl Context {
     ///
     /// Its `start` runs right away. Once the update has been handled without an error, it becomes the
     /// active conversation, unless `start` returned [`Flow::End`] or [`Flow::Pass`]; the conversation it
-    /// replaces ends either way.
+    /// replaces ends either way. That conversation's `ended` runs then, after the current handler has
+    /// returned, so it comes after this conversation's `start`.
     pub async fn start<C: Conversation>(&self, mut conversation: C) -> laravel::Result<()> {
         if ConversationKey::for_update(self).is_none() {
             return Err(laravel::abort_with(

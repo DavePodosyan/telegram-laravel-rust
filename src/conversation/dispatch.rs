@@ -1,3 +1,5 @@
+use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -34,10 +36,25 @@ pub(crate) async fn handle_update(bot: &Bot, ctx: Context, username: Option<&str
         return route(bot, ctx, username).await;
     };
 
-    cache::lock(&key.lock_name(), LOCK_TTL)?
+    let conversing = AtomicBool::new(false);
+
+    cache::lock(&key.lock_name(), LOCK_TTL)
+        .map_err(CacheUnavailable::from)?
         .block(LOCK_WAIT)
-        .get(|| converse(bot, ctx, username, &key))
+        .get(|| {
+            conversing.store(true, Ordering::Relaxed);
+
+            converse(bot, ctx, username, &key)
+        })
         .await
+        .map_err(|error| {
+            // Before `converse` runs, any failure other than the wait running out is the store's.
+            if conversing.load(Ordering::Relaxed) || error.is::<LockTimeout>() {
+                error
+            } else {
+                CacheUnavailable::from(error).into()
+            }
+        })
 }
 
 /// Whether `error` is an update giving up on waiting for the person's lock.
@@ -47,8 +64,39 @@ pub(crate) fn is_busy(error: &laravel::Error) -> bool {
         .is_some_and(|timeout| timeout.name().starts_with(store::PREFIX))
 }
 
+/// Whether `error` is the cache store failing before the update reached a handler, which Telegram should resend.
+pub(crate) fn is_cache_unavailable(error: &laravel::Error) -> bool {
+    error.is::<CacheUnavailable>()
+}
+
+/// The cache store failing while an update takes the person's lock or loads their conversation.
+#[derive(Debug)]
+struct CacheUnavailable(Box<dyn std::error::Error + Send + Sync>);
+
+impl From<laravel::Error> for CacheUnavailable {
+    fn from(error: laravel::Error) -> Self {
+        Self(error.into())
+    }
+}
+
+impl fmt::Display for CacheUnavailable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "The cache store failed before the Telegram update reached the person's conversation: {}. Check the store that CACHE_STORE names; Telegram sends the update again.",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for CacheUnavailable {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&*self.0)
+    }
+}
+
 async fn converse(bot: &Bot, ctx: Context, username: Option<&str>, key: &ConversationKey) -> laravel::Result<()> {
-    let Some(active) = load(bot, key).await? else {
+    let Some(active) = load(bot, key).await.map_err(CacheUnavailable::from)? else {
         route(bot, ctx.clone(), username).await?;
 
         return apply(&ctx, key, None, None).await;

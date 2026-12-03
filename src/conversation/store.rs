@@ -73,9 +73,25 @@ pub struct Saved {
     pub state: Value,
 }
 
+/// The person's saved conversation, deleting a cached value that isn't one, such as one a later version wrote.
 #[doc(hidden)]
 pub async fn load(key: &ConversationKey) -> laravel::Result<Option<Saved>> {
-    cache::get(&key.cache_key()).await
+    let Some(value) = cache::get::<Value>(&key.cache_key()).await? else {
+        return Ok(None);
+    };
+
+    if let Ok(saved) = serde_json::from_value(value) {
+        return Ok(Some(saved));
+    }
+
+    tracing::warn!(
+        bot = key.bot(),
+        key = key.cache_key(),
+        "Dropping a cached value that isn't a saved Telegram conversation and routing the update normally; check that nothing else writes keys starting with telegram:conversation:"
+    );
+    delete(key).await?;
+
+    Ok(None)
 }
 
 /// Stores `saved` for `lifetime`, replacing what was there.

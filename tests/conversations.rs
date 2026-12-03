@@ -154,7 +154,9 @@ impl Conversation for Questionnaire {
         Ok(Flow::Wait)
     }
 
-    async fn ended(&mut self, _: Context, reason: Ended) -> laravel::Result<()> {
+    async fn ended(&mut self, ctx: Context, reason: Ended) -> laravel::Result<()> {
+        ctx.reply(format!("Questionnaire ended: {reason:?}")).await?;
+
         Calls::push(format!("questionnaire ended: {reason:?}")).await
     }
 }
@@ -273,6 +275,13 @@ async fn quit(ctx: Context) -> laravel::Result<()> {
     Ok(())
 }
 
+async fn cancel(ctx: Context) -> laravel::Result<()> {
+    ctx.end_conversation().await?;
+    ctx.reply("Cancelled.").await?;
+
+    Ok(())
+}
+
 async fn crash(_: Context) -> laravel::Result<()> {
     Err(laravel::abort_with(500, "the command broke"))
 }
@@ -348,6 +357,7 @@ fn routes(bot: &mut Bot) {
     bot.conversation::<Brief>();
     bot.command("brief", start::<Brief>);
     bot.command("crash", crash);
+    bot.command("cancel", cancel);
     bot.message(route);
     bot.update(start::<Signup>).when(is_channel_post);
     bot.update(record_update);
@@ -643,10 +653,28 @@ async fn a_route_after_pass_can_replace_the_conversation(app: Application) {
     app.telegram().text("/open_questionnaire").await;
     app.telegram().text("/signup").await;
 
-    assert_eq!(texts(&telegram), ["Question 1?", "What's your name?"]);
+    assert_eq!(
+        texts(&telegram),
+        ["Question 1?", "What's your name?", "Questionnaire ended: Replaced"]
+    );
     assert_eq!(Calls::all().await, ["questionnaire ended: Replaced"]);
     let signup = app.telegram().conversation::<Signup>().await.expect("signup is active");
     assert_eq!(signup.step, SignupStep::Name);
+}
+
+#[laravel::test(app = app)]
+async fn a_route_after_pass_can_cancel_the_conversation(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/open_questionnaire").await;
+    app.telegram().text("/cancel").await;
+
+    assert_eq!(
+        texts(&telegram),
+        ["Question 1?", "Cancelled.", "Questionnaire ended: Cancelled"]
+    );
+    assert_eq!(Calls::all().await, ["questionnaire ended: Cancelled"]);
+    assert!(app.telegram().conversation::<Questionnaire>().await.is_none());
 }
 
 #[laravel::test(app = app)]
@@ -866,6 +894,20 @@ async fn state_that_no_longer_fits_is_dropped(app: Application) {
 }
 
 #[laravel::test(app = app)]
+async fn saved_state_that_isnt_a_conversation_is_dropped(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+    let key = own_key().cache_key();
+    cache::put(&key, &"not a conversation", Duration::from_secs(60))
+        .await
+        .unwrap();
+
+    app.telegram().text("hi").await.assert_ok();
+
+    assert_eq!(texts(&telegram), ["route"]);
+    assert_eq!(cache::get::<serde_json::Value>(&key).await.unwrap(), None);
+}
+
+#[laravel::test(app = app)]
 async fn edits_and_member_updates_skip_conversations(app: Application) {
     let telegram = app.swap(Telegram::fake());
     let user = json!({"id": 1001, "is_bot": false, "first_name": "Test"});
@@ -945,4 +987,98 @@ async fn updates_without_a_sender_skip_conversations(app: Application) {
             "chat": {"id": -200, "type": "channel", "title": "News"}, "text": "hello",
         }}))
         .await;
+}
+
+/// A cache store that is down: reads fail, and so do locks unless `locks_work`.
+struct Outage {
+    locks_work: bool,
+    memory: cache::MemoryStore,
+}
+
+impl cache::Store for Outage {
+    async fn get(&self, _: &str) -> laravel::Result<Option<String>> {
+        Err(laravel::Error::msg("the cache is down"))
+    }
+
+    async fn put(&self, key: &str, value: String, ttl: Duration) -> laravel::Result<()> {
+        cache::Store::put(&self.memory, key, value, ttl).await
+    }
+
+    async fn add(&self, key: &str, value: String, ttl: Duration) -> laravel::Result<bool> {
+        cache::Store::add(&self.memory, key, value, ttl).await
+    }
+
+    async fn increment(&self, key: &str, by: i64) -> laravel::Result<Option<i64>> {
+        cache::Store::increment(&self.memory, key, by).await
+    }
+
+    async fn forget(&self, key: &str) -> laravel::Result<bool> {
+        cache::Store::forget(&self.memory, key).await
+    }
+
+    async fn flush(&self) -> laravel::Result<()> {
+        cache::Store::flush(&self.memory).await
+    }
+
+    async fn acquire_lock(&self, name: &str, owner: &str, ttl: Duration) -> laravel::Result<bool> {
+        if !self.locks_work {
+            return Err(laravel::Error::msg("the cache is down"));
+        }
+
+        cache::Store::acquire_lock(&self.memory, name, owner, ttl).await
+    }
+
+    async fn release_lock(&self, name: &str, owner: &str) -> laravel::Result<bool> {
+        cache::Store::release_lock(&self.memory, name, owner).await
+    }
+}
+
+fn outage(locks_work: bool) -> Application {
+    configure(TelegramServiceProvider::routes(routes))
+        .with_config(|config, _| {
+            config
+                .cache
+                .add_store("outage", laravel::config::cache::StoreConfig::custom("outage"));
+            config.cache.default = "outage".into();
+        })
+        .with_services(move |app| {
+            app.instance(Calls::default());
+            app.cache().extend("outage", move |_, _| async move {
+                Ok(Outage {
+                    locks_work,
+                    memory: cache::MemoryStore::default(),
+                })
+            });
+        })
+        .create()
+}
+
+fn locks_down() -> Application {
+    outage(false)
+}
+
+fn reads_down() -> Application {
+    outage(true)
+}
+
+#[laravel::test(app = locks_down)]
+async fn a_cache_outage_while_locking_answers_503(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    let response = app.telegram().text("hi").allow_errors().await;
+
+    response.assert_status(503);
+    response.assert_header("x-telegram-laravel-error", "1");
+    assert!(telegram.sent("sendMessage").is_empty());
+}
+
+#[laravel::test(app = reads_down)]
+async fn a_cache_outage_while_loading_answers_503(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    let response = app.telegram().text("hi").allow_errors().await;
+
+    response.assert_status(503);
+    response.assert_header("x-telegram-laravel-error", "1");
+    assert!(telegram.sent("sendMessage").is_empty());
 }
