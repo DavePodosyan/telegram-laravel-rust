@@ -1,0 +1,109 @@
+mod common;
+
+use common::configure;
+use laravel::testing::prelude::*;
+
+use telegram_laravel::{Bot, TelegramConfig, TelegramServiceProvider};
+
+fn noop(_: &mut Bot) {}
+
+async fn booted(provider: TelegramServiceProvider, envs: &[(&str, &str)]) -> Application {
+    let app = configure(provider).with_envs(envs.iter().copied()).create();
+    app.boot().await.expect("the application should boot");
+    app
+}
+
+#[laravel::test]
+async fn default_bot_reads_unprefixed_variables() {
+    let app = booted(
+        TelegramServiceProvider::routes(noop),
+        &[
+            ("TELEGRAM_TOKEN", "t1"),
+            ("TELEGRAM_WEBHOOK_SECRET", "s1"),
+            ("TELEGRAM_USERNAME", "my_bot"),
+        ],
+    )
+    .await;
+
+    let bot = app.config().section::<TelegramConfig>().bot("default").unwrap();
+
+    assert_eq!(bot.token(), Some("t1"));
+    assert_eq!(bot.webhook_secret(), Some("s1"));
+    assert_eq!(bot.username(), Some("my_bot"));
+}
+
+#[laravel::test]
+async fn named_bots_read_prefixed_variables() {
+    let app = booted(
+        TelegramServiceProvider::new().bot("admin", noop),
+        &[("TELEGRAM_ADMIN_TOKEN", "t2"), ("TELEGRAM_TOKEN", "other")],
+    )
+    .await;
+
+    let config = app.config().section::<TelegramConfig>();
+
+    assert_eq!(config.bot("admin").unwrap().token(), Some("t2"));
+    assert!(config.bot("default").is_none());
+}
+
+#[laravel::test]
+async fn empty_values_count_as_missing() {
+    let app = booted(TelegramServiceProvider::routes(noop), &[("TELEGRAM_TOKEN", "")]).await;
+
+    let bot = app.config().section::<TelegramConfig>().bot("default").unwrap();
+
+    assert_eq!(bot.token(), None);
+}
+
+#[laravel::test]
+async fn debug_output_redacts_the_token() {
+    let app = booted(TelegramServiceProvider::routes(noop), &[("TELEGRAM_TOKEN", "t1")]).await;
+
+    let config = app.config().section::<TelegramConfig>();
+    let debug = format!("{:?} {:?}", config.bot("default").unwrap(), config);
+
+    assert!(debug.contains("[redacted]"));
+    assert!(!debug.contains("t1"));
+}
+
+#[laravel::test]
+async fn testing_environment_gets_a_webhook_secret() {
+    let app = booted(TelegramServiceProvider::routes(noop), &[("APP_ENV", "testing")]).await;
+
+    let bot = app.config().section::<TelegramConfig>().bot("default").unwrap();
+
+    assert!(bot.webhook_secret().is_some());
+}
+
+#[laravel::test]
+async fn invalid_bot_names_fail_at_boot() {
+    let error = configure(TelegramServiceProvider::new().bot("Admin", noop))
+        .create()
+        .boot()
+        .await
+        .expect_err("booting should fail")
+        .to_string();
+
+    assert!(error.contains("Admin") && error.contains("lowercase"), "{error}");
+}
+
+#[laravel::test]
+async fn duplicate_bot_names_fail_at_boot() {
+    let error = configure(TelegramServiceProvider::new().bot("admin", noop).bot("admin", noop))
+        .create()
+        .boot()
+        .await
+        .expect_err("booting should fail")
+        .to_string();
+
+    assert!(error.contains("registered twice"), "{error}");
+}
+
+#[laravel::test]
+async fn a_missing_token_is_not_a_boot_error() {
+    configure(TelegramServiceProvider::routes(noop))
+        .create()
+        .boot()
+        .await
+        .expect("a missing token should not stop boot");
+}
