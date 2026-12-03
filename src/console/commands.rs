@@ -137,7 +137,13 @@ fn validate(commands: &[(String, String)]) -> Result<(), String> {
         ));
     }
 
-    for (name, description) in commands {
+    for (index, (name, description)) in commands.iter().enumerate() {
+        if commands[..index].iter().any(|(earlier, _)| earlier == name) {
+            return Err(format!(
+                "`/{name}` has a description on more than one route; keep it on one."
+            ));
+        }
+
         let length = name.chars().count();
 
         if length > MAX_NAME || !name.chars().all(|c| matches!(c, 'a'..='z' | '0'..='9' | '_')) {
@@ -148,7 +154,7 @@ fn validate(commands: &[(String, String)]) -> Result<(), String> {
 
         let length = description.chars().count();
 
-        if length == 0 || length > MAX_DESCRIPTION {
+        if description.trim().is_empty() || length > MAX_DESCRIPTION {
             return Err(format!(
                 "the description of `{name}` is {length} characters. Telegram wants 1 to {MAX_DESCRIPTION}."
             ));

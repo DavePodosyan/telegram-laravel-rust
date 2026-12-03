@@ -32,6 +32,40 @@ fn too_many(bot: &mut Bot) {
     }
 }
 
+fn duplicated_once(bot: &mut Bot) {
+    bot.command("start", handler).when(|_| false);
+    bot.command("start", handler).description("Start the bot");
+    bot.command("help", handler).description("Show help");
+}
+
+fn duplicated_twice(bot: &mut Bot) {
+    bot.command("start", handler).when(|_| false).description("One");
+    bot.command("start", handler).description("Two");
+}
+
+fn limits(bot: &mut Bot) {
+    for index in 0..100 {
+        bot.command(&format!("c{index}"), handler).description("A command");
+    }
+}
+
+fn name_limit(bot: &mut Bot) {
+    bot.command(&"a".repeat(32), handler).description("Fits");
+}
+
+fn name_too_long(bot: &mut Bot) {
+    bot.command(&"a".repeat(33), handler).description("Too long a name");
+}
+
+fn description_limit(bot: &mut Bot) {
+    bot.command("plain", handler).description(&"x".repeat(256));
+    bot.command("accents", handler).description(&"é".repeat(256));
+}
+
+fn blank_description(bot: &mut Bot) {
+    bot.command("start", handler).description("   ");
+}
+
 fn admin_commands(bot: &mut Bot) {
     bot.command("ban", handler).description("Ban someone");
 }
@@ -70,6 +104,122 @@ fn two_bots() -> Application {
             "987654321:AAHadminTokenNeedle_abcdefghijklmnopqrs",
         )
         .create()
+}
+
+fn duplicate_once_app() -> Application {
+    app_with(duplicated_once)
+}
+
+fn duplicate_twice_app() -> Application {
+    app_with(duplicated_twice)
+}
+
+fn limits_app() -> Application {
+    app_with(limits)
+}
+
+fn name_limit_app() -> Application {
+    app_with(name_limit)
+}
+
+fn name_too_long_app() -> Application {
+    app_with(name_too_long)
+}
+
+fn description_limit_app() -> Application {
+    app_with(description_limit)
+}
+
+fn blank_app() -> Application {
+    app_with(blank_description)
+}
+
+#[laravel::test(app = duplicate_once_app)]
+async fn a_repeated_command_is_listed_once(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.command("telegram:commands:sync").await.assert_successful();
+
+    telegram.assert_sent("setMyCommands", |p| {
+        p["commands"]
+            == serde_json::json!([
+                {"command": "start", "description": "Start the bot"},
+                {"command": "help", "description": "Show help"},
+            ])
+    });
+}
+
+#[laravel::test(app = duplicate_twice_app)]
+async fn a_command_described_twice_fails_with_a_hint(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.command("telegram:commands:sync")
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains("`/start` has a description on more than one route; keep it on one.");
+
+    telegram.assert_nothing_sent();
+}
+
+#[laravel::test(app = limits_app)]
+async fn exactly_100_commands_pass(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.command("telegram:commands:sync").await.assert_successful();
+
+    telegram.assert_sent("setMyCommands", |p| p["commands"].as_array().unwrap().len() == 100);
+}
+
+#[laravel::test(app = name_limit_app)]
+async fn a_32_character_name_passes(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.command("telegram:commands:sync").await.assert_successful();
+
+    telegram.assert_sent_times("setMyCommands", 1);
+}
+
+#[laravel::test(app = name_too_long_app)]
+async fn a_33_character_name_fails(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.command("telegram:commands:sync").await.assert_exit_code(1);
+
+    telegram.assert_nothing_sent();
+}
+
+#[laravel::test(app = description_limit_app)]
+async fn descriptions_of_256_characters_pass(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.command("telegram:commands:sync").await.assert_successful();
+
+    telegram.assert_sent_times("setMyCommands", 1);
+}
+
+#[laravel::test(app = blank_app)]
+async fn a_blank_description_fails(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.command("telegram:commands:sync")
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains("`start`");
+
+    telegram.assert_nothing_sent();
+}
+
+#[laravel::test(app = two_bots)]
+async fn one_failing_bot_does_not_stop_the_others(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+    telegram.bot("admin").fail("setMyCommands", 400, "Bad Request");
+
+    app.command("telegram:commands:sync --all")
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains("`admin`");
+
+    telegram.bot("default").assert_sent("setMyCommands", |_| true);
 }
 
 #[laravel::test(app = app)]
@@ -182,12 +332,14 @@ async fn an_unknown_bot_lists_the_registered_ones(app: Application) {
 #[laravel::test(app = app)]
 async fn a_telegram_failure_exits_1(app: Application) {
     let telegram = app.swap(Telegram::fake());
-    telegram.fail("setMyCommands", 401, "Unauthorized");
+    telegram.fail("setMyCommands", 401, &format!("Unauthorized {TOKEN}"));
 
     app.command("telegram:commands:sync")
         .await
         .assert_exit_code(1)
-        .assert_error_output_contains("Unauthorized");
+        .assert_error_output_contains("Unauthorized")
+        .assert_error_output_missing(TOKEN)
+        .assert_output_missing(TOKEN);
 }
 
 fn message_description(bot: &mut Bot) {

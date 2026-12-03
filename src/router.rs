@@ -311,7 +311,7 @@ impl Route {
 
     /// Describes this command in the menu that `telegram:commands:sync` sends to Telegram.
     ///
-    /// Commands without a description stay out of the menu, which hides them from people.
+    /// Commands without a description stay out of the menu, which hides them from people. Calling it again replaces the earlier text.
     ///
     /// # Panics
     ///
