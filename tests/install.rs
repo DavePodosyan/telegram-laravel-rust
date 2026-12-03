@@ -58,6 +58,15 @@ fn routeless() -> Application {
         .create()
 }
 
+fn routeless_named_bot() -> Application {
+    in_temp_dir(TelegramServiceProvider::routes(routes).bot("admin", no_routes))
+        .with_env("TELEGRAM_TOKEN", TOKEN)
+        .with_env("TELEGRAM_WEBHOOK_SECRET", SECRET)
+        .with_env("TELEGRAM_ADMIN_TOKEN", TOKEN)
+        .with_env("TELEGRAM_ADMIN_WEBHOOK_SECRET", SECRET)
+        .create()
+}
+
 fn skill_dir(app: &Application) -> PathBuf {
     app.config().app.base_path.join(".agents/skills/telegram-laravel")
 }
@@ -155,7 +164,7 @@ async fn next_steps_for_missing_token_and_secret(app: Application) {
         .await
         .assert_successful()
         .assert_output_contains("Create a bot with @BotFather and set TELEGRAM_TOKEN in .env.")
-        .assert_output_contains("Set TELEGRAM_WEBHOOK_SECRET in .env before setting a webhook.")
+        .assert_output_contains("Set TELEGRAM_WEBHOOK_SECRET in .env before using a webhook.")
         .assert_output_missing("Declare the bot's handlers")
         .assert_output_contains(
             "Run it with `laravel telegram:run`, or set a webhook with `laravel telegram:webhook:set` and the menu with `laravel telegram:commands:sync`.",
@@ -184,4 +193,13 @@ async fn bot_without_routes_gets_a_hint(app: Application) {
         .await
         .assert_successful()
         .assert_output_contains("Declare the bot's handlers in src/routes/telegram.rs.");
+}
+
+#[laravel::test(app = routeless_named_bot)]
+async fn named_bot_without_routes_gets_a_hint_naming_it(app: Application) {
+    app.command("telegram:install")
+        .await
+        .assert_successful()
+        .assert_output_contains("Declare the `admin` bot's handlers in the routes function it is registered with.")
+        .assert_output_missing("src/routes/telegram.rs");
 }

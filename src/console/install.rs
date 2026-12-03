@@ -134,11 +134,14 @@ fn next_steps(console: &mut Console, routers: &Routers) {
         }
 
         if bot.webhook_secret().is_none() {
-            console.line(format!("Set {prefix}WEBHOOK_SECRET in .env before setting a webhook."));
+            console.line(format!("Set {prefix}WEBHOOK_SECRET in .env before using a webhook."));
         }
 
         if routers.0.get(&bot.name).is_some_and(|routes| routes.is_empty()) {
-            console.line("Declare the bot's handlers in src/routes/telegram.rs.");
+            console.line(match bot.name.as_str() {
+                "default" => "Declare the bot's handlers in src/routes/telegram.rs.".to_owned(),
+                name => format!("Declare the `{name}` bot's handlers in the routes function it is registered with."),
+            });
         }
     }
 
