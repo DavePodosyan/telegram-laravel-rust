@@ -3,13 +3,14 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use frankenstein::types::{MaybeInaccessibleMessage, Message, User};
+use frankenstein::types::{ChatId, MaybeInaccessibleMessage, Message, User};
 use frankenstein::updates::{Update, UpdateContent};
 
 use crate::callback_data::{self, CallbackData};
 use crate::client::Client;
 use crate::conversation::{ConversationKey, Intent, store};
 use crate::edit::EditBuilder;
+use crate::payments::{InvoiceBuilder, Payload};
 use crate::reply::{AnswerCallbackBuilder, ReplyBuilder};
 use crate::webhook::Routers;
 use crate::{Conversation, Ended, Flow, Menu};
@@ -212,6 +213,27 @@ impl Context {
     /// Replies in the update's chat.
     pub fn reply(&self, text: impl Into<String>) -> ReplyBuilder {
         ReplyBuilder::new(self.clone(), text.into())
+    }
+
+    /// Sends an invoice for `stars` Telegram Stars to the update's chat, in its forum topic if it has one.
+    ///
+    /// The `payload` comes back, decoded, with the pre-checkout query and the payment.
+    pub fn invoice(
+        &self,
+        title: impl Into<String>,
+        description: impl Into<String>,
+        payload: &impl Payload,
+        stars: u32,
+    ) -> InvoiceBuilder {
+        InvoiceBuilder::new(
+            self.0.client.clone(),
+            self.chat_id().map(ChatId::Integer),
+            self.topic_id(),
+            title.into(),
+            description.into(),
+            payload,
+            stars,
+        )
     }
 
     /// Answers the update's callback query, which stops the button's loading spinner.

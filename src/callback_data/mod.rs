@@ -55,9 +55,6 @@ use std::fmt;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-/// The most bytes of callback data Telegram accepts on a button.
-const LIMIT: usize = 64;
-
 /// A value carried by an inline button and handed back, parsed, when the button is pressed.
 ///
 /// ```
@@ -93,14 +90,69 @@ pub trait CallbackData: Serialize + DeserializeOwned + Send + Sync + 'static {
 
 /// Writes `value` as button data: its prefix, then its fields separated by `:`.
 pub fn encode<T: CallbackData>(value: &T) -> laravel::Result<String> {
-    check_prefix::<T>()?;
+    encode_with(&CALLBACK, T::PREFIX, value)
+}
 
-    let data = write(value)?;
+/// Reads button data written by [`encode`] back into a `T`.
+pub fn decode<T: CallbackData>(data: &str) -> laravel::Result<T> {
+    decode_with(&CALLBACK, T::PREFIX, data)
+}
 
-    let rest = &data[T::PREFIX.len()..];
+/// What differs between the places this format is used: button data and invoice payloads.
+pub(crate) struct Kind {
+    /// What the text is called in messages.
+    noun: &'static str,
+    /// The most bytes Telegram accepts.
+    limit: usize,
+    /// What to do about a value that doesn't fit.
+    over_limit: &'static str,
+    /// How to route text with the wrong prefix.
+    routing: &'static str,
+    /// Why old text stops decoding.
+    stale: &'static str,
+}
+
+pub(crate) const CALLBACK: Kind = Kind {
+    noun: "callback data",
+    limit: 64,
+    over_limit: "Shorten the prefix and values, or store the details and put their id in the button.",
+    routing: "Route it with bot.callback_data::<{type}>(..), which only passes data with that prefix.",
+    stale: "Buttons made before the type changed stop decoding when a variant is renamed, or a field is removed, reordered or retyped; add new fields at the end with #[serde(default)].",
+};
+
+pub(crate) const PAYLOAD: Kind = Kind {
+    noun: "invoice payload",
+    limit: 128,
+    over_limit: "Store the details and put their id in the payload.",
+    routing: "Route it with bot.pre_checkout::<{type}>(..), bot.paid::<{type}>(..) or bot.refunded::<{type}>(..), which only pass payloads with that prefix, and read it with ctx.payload::<{type}>().",
+    stale: "Invoices sent before the type changed stop decoding when a variant is renamed, or a field is removed, reordered or retyped; add new fields at the end with #[serde(default)].",
+};
+
+impl Kind {
+    /// Explains what's wrong with `owner`'s `prefix`, or `None` when it is usable.
+    pub(crate) fn invalid_prefix(&self, prefix: &str, owner: &str) -> Option<String> {
+        (prefix.is_empty() || prefix.contains(':')).then(|| {
+            format!(
+                "The {} prefix `{prefix}` of `{owner}` must be non-empty and contain no `:`. Pick a short name such as `vote`.",
+                self.noun,
+            )
+        })
+    }
+}
+
+pub(crate) fn encode_with<T: Serialize + DeserializeOwned>(
+    kind: &Kind,
+    prefix: &str,
+    value: &T,
+) -> laravel::Result<String> {
+    check_prefix::<T>(kind, prefix)?;
+
+    let data = write(kind, prefix, value)?;
+
+    let rest = &data[prefix.len()..];
     let read_back = de::from_fields::<T>(rest)
         .map_err(|error| error.to_string())
-        .and_then(|decoded| match write(&decoded) {
+        .and_then(|decoded| match write(kind, prefix, &decoded) {
             Ok(again) if again == data => Ok(()),
             Ok(again) => Err(format!("it reads back as `{again}`")),
             Err(error) => Err(error.to_string()),
@@ -116,13 +168,16 @@ pub fn encode<T: CallbackData>(value: &T) -> laravel::Result<String> {
         ));
     }
 
-    if data.len() > LIMIT {
+    if data.len() > kind.limit {
         return Err(laravel::abort_with(
             500,
             format!(
-                "`{}` encodes to {} bytes of callback data, over Telegram's {LIMIT}-byte limit. Shorten the prefix and values, or store the details and put their id in the button.",
+                "`{}` encodes to {} bytes of {}, over Telegram's {}-byte limit. {}",
                 type_name::<T>(),
                 data.len(),
+                kind.noun,
+                kind.limit,
+                kind.over_limit,
             ),
         ));
     }
@@ -130,15 +185,15 @@ pub fn encode<T: CallbackData>(value: &T) -> laravel::Result<String> {
     Ok(data)
 }
 
-fn write<T: CallbackData>(value: &T) -> laravel::Result<String> {
+fn write<T: Serialize>(kind: &Kind, prefix: &str, value: &T) -> laravel::Result<String> {
     let fields = ser::to_fields(value).map_err(|error| {
         laravel::abort_with(
             500,
-            format!("Can't encode `{}` as callback data: {error}", type_name::<T>()),
+            format!("Can't encode `{}` as {}: {error}", type_name::<T>(), kind.noun),
         )
     })?;
 
-    let mut data = T::PREFIX.to_owned();
+    let mut data = prefix.to_owned();
     for field in fields {
         data.push(':');
         data.push_str(&field);
@@ -147,28 +202,29 @@ fn write<T: CallbackData>(value: &T) -> laravel::Result<String> {
     Ok(data)
 }
 
-/// Reads button data written by [`encode`] back into a `T`.
-pub fn decode<T: CallbackData>(data: &str) -> laravel::Result<T> {
-    check_prefix::<T>()?;
+pub(crate) fn decode_with<T: DeserializeOwned>(kind: &Kind, prefix: &str, data: &str) -> laravel::Result<T> {
+    check_prefix::<T>(kind, prefix)?;
 
-    if !matches_prefix(T::PREFIX, data) {
+    if !matches_prefix(prefix, data) {
         return Err(laravel::abort_with(
             500,
             format!(
-                "The callback data `{data}` doesn't start with `{}`, the prefix of `{}`. Route it with bot.callback_data::<{}>(..), which only passes data with that prefix.",
-                T::PREFIX,
+                "The {} `{data}` doesn't start with `{prefix}`, the prefix of `{}`. {}",
+                kind.noun,
                 type_name::<T>(),
-                type_name::<T>(),
+                kind.routing.replace("{type}", type_name::<T>()),
             ),
         ));
     }
 
-    de::from_fields(&data[T::PREFIX.len()..]).map_err(|error| {
+    de::from_fields(&data[prefix.len()..]).map_err(|error| {
         laravel::abort_with(
             500,
             format!(
-                "The callback data `{data}` doesn't decode as `{}`: {error}. Buttons made before the type changed stop decoding when a variant is renamed, or a field is removed, reordered or retyped; add new fields at the end with #[serde(default)].",
+                "The {} `{data}` doesn't decode as `{}`: {error}. {}",
+                kind.noun,
                 type_name::<T>(),
+                kind.stale,
             ),
         )
     })
@@ -180,20 +236,16 @@ pub(crate) fn matches_prefix(prefix: &str, data: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
 }
 
-fn check_prefix<T: CallbackData>() -> laravel::Result<()> {
-    match invalid_prefix(T::PREFIX, type_name::<T>()) {
+fn check_prefix<T>(kind: &Kind, prefix: &str) -> laravel::Result<()> {
+    match kind.invalid_prefix(prefix, type_name::<T>()) {
         Some(problem) => Err(laravel::abort_with(500, problem)),
         None => Ok(()),
     }
 }
 
-/// Explains what's wrong with `owner`'s `prefix`, or `None` when it is usable.
+/// Explains what's wrong with `owner`'s callback data `prefix`, or `None` when it is usable.
 pub(crate) fn invalid_prefix(prefix: &str, owner: &str) -> Option<String> {
-    (prefix.is_empty() || prefix.contains(':')).then(|| {
-        format!(
-            "The callback data prefix `{prefix}` of `{owner}` must be non-empty and contain no `:`. Pick a short name such as `vote`."
-        )
-    })
+    CALLBACK.invalid_prefix(prefix, owner)
 }
 
 /// Why a value couldn't be written as, or read from, callback data.

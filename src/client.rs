@@ -5,6 +5,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use frankenstein::AsyncTelegramApi;
 use frankenstein::client_reqwest::Bot as ReqwestBot;
+use frankenstein::methods::{CreateInvoiceLinkParams, RefundStarPaymentParams};
 use frankenstein::response::{ErrorResponse, MethodResponse};
 use frankenstein::types::{BotFullInfo, ChatId};
 use laravel::rate_limit::TooManyAttempts;
@@ -16,6 +17,8 @@ use tokio::sync::OnceCell;
 use crate::config::env_prefix;
 use crate::errors::into_laravel;
 use crate::pacing::{self, Chat};
+use crate::payments::invoice::{STARS, price};
+use crate::payments::{InvoiceBuilder, Payload, encode_payload};
 use crate::testing::fake::FakeState;
 
 /// One Bot API request on its way to Telegram.
@@ -220,6 +223,60 @@ impl Client {
         }
 
         pacing::check(&self.bot, &Chat::from(chat_id.into()), true).await
+    }
+
+    /// Sends an invoice for `stars` Telegram Stars to `chat_id`.
+    ///
+    /// The `payload` comes back, decoded, with the pre-checkout query and the payment.
+    pub fn invoice(
+        &self,
+        chat_id: impl Into<ChatId>,
+        title: impl Into<String>,
+        description: impl Into<String>,
+        payload: &impl Payload,
+        stars: u32,
+    ) -> InvoiceBuilder {
+        InvoiceBuilder::new(
+            self.clone(),
+            Ok(chat_id.into()),
+            None,
+            title.into(),
+            description.into(),
+            payload,
+            stars,
+        )
+    }
+
+    /// Creates a link that opens an invoice for `stars` Telegram Stars.
+    pub async fn invoice_link(
+        &self,
+        title: impl Into<String>,
+        description: impl Into<String>,
+        payload: &impl Payload,
+        stars: u32,
+    ) -> laravel::Result<String> {
+        let title = title.into();
+        let params = CreateInvoiceLinkParams::builder()
+            .title(title.clone())
+            .description(description.into())
+            .payload(encode_payload(payload)?)
+            .provider_token("")
+            .currency(STARS)
+            .prices(vec![price(title, stars)])
+            .build();
+
+        Ok(self.create_invoice_link(&params).await.map_err(into_laravel)?.result)
+    }
+
+    /// Refunds the Stars payment with `charge_id`, its `telegram_payment_charge_id`, to `user_id`.
+    pub async fn refund(&self, user_id: u64, charge_id: &str) -> laravel::Result<()> {
+        let params = RefundStarPaymentParams::builder()
+            .user_id(user_id)
+            .telegram_payment_charge_id(charge_id)
+            .build();
+        self.refund_star_payment(&params).await.map_err(into_laravel)?;
+
+        Ok(())
     }
 
     async fn fetch_username(&self) -> laravel::Result<String> {
