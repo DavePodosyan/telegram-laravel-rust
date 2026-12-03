@@ -26,7 +26,7 @@ pub async fn set_webhook(
     /// Drop the updates Telegram is holding for the bot.
     #[arg(long)]
     drop_pending: bool,
-    /// Ask only for these update types, such as `message,callback_query`. Telegram's own default otherwise.
+    /// Ask only for these update types, such as `message,callback_query`. Telegram keeps the last list otherwise.
     #[arg(long, value_delimiter = ',', value_name = "TYPES")]
     allowed_updates: Vec<String>,
     /// The most connections Telegram opens at once to deliver updates, from 1 to 100.

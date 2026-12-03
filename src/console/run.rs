@@ -20,7 +20,7 @@ pub async fn run_bot(
     /// Remove the bot's webhook first, keeping its pending updates.
     #[arg(long)]
     delete_webhook: bool,
-    /// Ask only for these update types, such as `message,callback_query`. Telegram's own default otherwise.
+    /// Ask only for these update types, such as `message,callback_query`. Telegram keeps the last list otherwise.
     #[arg(long, value_delimiter = ',', value_name = "TYPES")]
     allowed_updates: Vec<String>,
     /// Handle the pending updates once without waiting, confirm them, and exit. Useful for cron and tests.

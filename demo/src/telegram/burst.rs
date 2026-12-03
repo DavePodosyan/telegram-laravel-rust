@@ -8,6 +8,10 @@ pub const BURST: u32 = 40;
 
 /// Sends [`BURST`] numbered messages to the chat, more than Telegram lets a bot send to one
 /// person at once, so they arrive paced to its flood limits.
+///
+/// The messages are queued jobs, so they need a real queue, such as `QUEUE_CONNECTION=database`,
+/// and a running worker, which `laravel dev` starts. On the `sync` connection each job of the
+/// chain runs inside the one before it, and the chain overflows the stack.
 pub async fn burst(ctx: Context) -> laravel::Result<()> {
     let chat_id = ctx.chat_id()?;
 
@@ -19,14 +23,15 @@ pub async fn burst(ctx: Context) -> laravel::Result<()> {
 /// One numbered message of a burst.
 ///
 /// The burst's messages are a chain, so they arrive in order. A message that would exceed the
-/// chat's limit goes back on the queue, pausing the chain, until the limit allows it.
+/// chat's limit goes back on the queue, pausing the chain, until the limit allows it. A message
+/// that fails for good ends the burst.
 #[derive(Queueable)]
 pub struct BurstMessage {
     pub chat_id: i64,
     pub number: u32,
 }
 
-#[job(retry_for = 10.minutes())]
+#[job(retry_for = 10.minutes(), max_errors = 3)]
 impl BurstMessage {
     async fn handle(self, telegram: Inject<Telegram>) -> laravel::Result<()> {
         telegram.pace(self.chat_id).await??;

@@ -34,7 +34,7 @@ On start, the command prints the bot's `@username` and how to stop. When the bot
 
 Each `getUpdates` returns a batch of updates. The poller handles the whole batch, then confirms it, so Telegram doesn't send it again:
 
-- Updates from the same person in the same chat are handled one after another, in the order Telegram sent them. Different people's updates are handled in parallel. Other updates, such as edited messages or channel posts, are each handled on their own.
+- Updates from the same person in the same chat, and the same forum topic, are handled one after another, in the order Telegram sent them. Different people's updates are handled in parallel. Other updates, such as edited messages or channel posts, are each handled on their own.
 - An update that is [busy](conversations.md#one-update-at-a-time), because an earlier update still holds the lock of the same conversation or menu, or that can't reach the cache store, is retried after 1 second, then 2, then 4, doubling up to 30 seconds, until it goes through. On the webhook, a `503` makes Telegram resend it. Here the poller waits instead, and the rest of the batch waits with it.
 - A handler that fails is logged at error level and passed to `laravel::report`, as on the webhook. It isn't retried.
 
@@ -89,7 +89,7 @@ laravel telegram:webhook:remove
 | `bot` | The bot whose webhook to set. `default` unless given. |
 | `--url=https://…` | Uses this URL instead of the route under `APP_URL`. |
 | `--drop-pending` | Drops the updates Telegram is holding for the bot. |
-| `--allowed-updates=message,callback_query` | Asks only for these update types. |
+| `--allowed-updates=message,callback_query` | Asks only for these update types. Without it, Telegram keeps the last list it was given. |
 | `--max-connections=N` | The most connections Telegram opens at once to deliver updates, from 1 to 100. |
 | `--all` | Sets the webhook of every registered bot, each to its own route. Can't be combined with `--url`. |
 
@@ -177,7 +177,7 @@ pub struct SendAnnouncement {
     pub text: String,
 }
 
-#[job(retry_for = 1.hours())]
+#[job(retry_for = 1.hours(), max_errors = 3)]
 impl SendAnnouncement {
     async fn handle(self, telegram: Inject<Telegram>) -> laravel::Result<()> {
         telegram.pace(self.chat_id).await??;
@@ -190,9 +190,9 @@ impl SendAnnouncement {
 }
 ```
 
-`pace(chat_id)` checks the bot's overall limit and the chat's message limit without counting a call. When either is full, it returns Laravel Rust's `TooManyAttempts`, and `??` hands it to the queue, which puts the job back until the limit allows it. Use `retry_for` rather than `tries`, since a job may be released many times. `telegram.bot("admin").pace(..)` checks another bot's limits. With pacing off, every chat fits. The outer error is a cache failure, which fails the attempt like any other error.
+`pace(chat_id)` checks the bot's overall limit and the chat's message limit without counting a call. When either is full, it returns Laravel Rust's `TooManyAttempts`, and `??` hands it to the queue, which puts the job back until the limit allows it. Use `retry_for` rather than `tries`, since a job may be released many times, and `max_errors` to fail it after a few real errors. `telegram.bot("admin").pace(..)` checks another bot's limits. With pacing off, every chat fits. The outer error is a cache failure, which fails the attempt like any other error.
 
-To keep messages to one chat in order, dispatch them as a chain with `queue::chain`: a released job pauses the chain until it goes through. The demo's `/burst` command does this.
+To keep messages to one chat in order, dispatch them as a chain with `queue::chain`: a released job pauses the chain until it goes through. If one job fails for good, the rest of the chain doesn't run. The demo's `/burst` command does this, so it needs a real queue, such as `QUEUE_CONNECTION=database`, and a running worker. On the `sync` connection, each job of a long chain runs inside the one before it, and 40 of them overflow the stack.
 
 ### Turning pacing off
 

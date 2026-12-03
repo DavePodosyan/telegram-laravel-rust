@@ -53,7 +53,20 @@ laravel telegram:webhook:set
 
 Polling suits a bot on one server, in production too. The webhook suits a bot that runs on several servers. See [running a bot](docs/running.md).
 
-The `demo/` application in this repository is a small working bot.
+The `demo/` application in this repository is a small working bot. To run it, set `TELEGRAM_TOKEN` in `demo/.env`, then start the app and its queue worker in one terminal and poll in another:
+
+```shell
+cd demo
+laravel migrate
+laravel dev            # the server and the queue worker
+```
+
+```shell
+cd demo
+laravel telegram:run   # in a second terminal
+```
+
+Its `/burst` command sends 40 messages from a queued job chain, so it only works while the worker that `laravel dev` starts is running. To use the webhook instead of polling, set `APP_URL` to a public https address that reaches the app, such as a tunnel, and run `laravel telegram:webhook:set`.
 
 ## Documentation
 

@@ -242,9 +242,11 @@ telegram.assert_waited(Duration::from_secs(5));
 telegram.assert_sent_times("sendMessage", 2);
 ```
 
-A queued job that calls [`pace`](running.md#broadcasting-from-a-job) can be run directly with `app.job(..)`. When the chat is at its limit, `pace` returns `TooManyAttempts`, which a worker turns into a release and `app.job` reports as the error:
+A queued job that calls [`pace`](running.md#broadcasting-from-a-job), such as the `SendAnnouncement` job from [broadcasting from a job](running.md#broadcasting-from-a-job), can be run directly with `app.job(..)`. When the chat is at its limit, `pace` returns `TooManyAttempts`, which a worker turns into a release and `app.job` reports as the error:
 
 ```rust
+use laravel::rate_limit::TooManyAttempts;
+
 app.job(SendAnnouncement { chat_id: 42, text: "Hi".into() })
     .await
     .assert_failed_with::<TooManyAttempts>();

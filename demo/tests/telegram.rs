@@ -270,13 +270,17 @@ async fn burst_sends_forty_messages(app: Application) {
 
     let first = queue.pushed::<BurstMessage>().remove(0);
     let rest = first.chain();
-    let messages = std::iter::once(first.job().number).chain(
-        (0..rest.len())
-            .filter_map(|index| rest.get::<BurstMessage>(index))
-            .map(|job| job.number),
-    );
-    for number in messages {
-        app.job(BurstMessage { chat_id: 1001, number }).await.assert_succeeded();
+    let jobs: Vec<_> = std::iter::once((first.job().chat_id, first.job().number))
+        .chain(
+            (0..rest.len())
+                .filter_map(|index| rest.get::<BurstMessage>(index))
+                .map(|job| (job.chat_id, job.number)),
+        )
+        .collect();
+    assert_eq!(jobs.len(), 40);
+    for (chat_id, number) in jobs {
+        assert_eq!(chat_id, 1001);
+        app.job(BurstMessage { chat_id, number }).await.assert_succeeded();
     }
 
     let texts: Vec<_> = telegram
