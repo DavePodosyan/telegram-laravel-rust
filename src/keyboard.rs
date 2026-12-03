@@ -33,6 +33,14 @@ impl Keyboard {
         self
     }
 
+    /// Each row's buttons as (label, data) pairs, failing like a send would on a button whose data can't be encoded.
+    pub(crate) fn rows(&self) -> laravel::Result<Vec<Vec<(&str, &str)>>> {
+        self.rows
+            .iter()
+            .map(|row| row.iter().map(Button::parts).collect())
+            .collect()
+    }
+
     pub(crate) fn into_inline(self) -> laravel::Result<InlineKeyboardMarkup> {
         let inline_keyboard = self
             .rows
@@ -89,6 +97,16 @@ impl Button {
             text: text.into(),
             action: Action::Data(Ok(data.to_owned())),
         }
+    }
+
+    /// The label and the encoded callback data or URL.
+    fn parts(&self) -> laravel::Result<(&str, &str)> {
+        let data = match &self.action {
+            Action::Data(Ok(data)) | Action::Url(data) => data,
+            Action::Data(Err(error)) => return Err(laravel::abort_with(500, error.clone())),
+        };
+
+        Ok((&self.text, data))
     }
 
     fn build(self) -> laravel::Result<InlineKeyboardButton> {

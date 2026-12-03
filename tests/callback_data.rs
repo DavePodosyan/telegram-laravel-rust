@@ -335,3 +335,30 @@ fn field_attributes_that_break_positions_fail_to_encode() {
     assert!(flattened.contains("Flattened"), "{flattened}");
     assert!(flattened.contains("#[serde(flatten)]"), "{flattened}");
 }
+
+#[test]
+fn hostile_data_fails_to_decode_without_panicking() {
+    assert!(decode::<Vote>("vote:").is_err());
+    assert!(decode::<Vote>("vote::").is_err());
+    assert!(decode::<Vote>("vote:7:Yes\\").is_err());
+    assert!(decode::<Text>("t:a::z\\").is_err());
+    assert!(decode::<Text>("t:\\").is_err());
+    assert!(decode::<Text>("t:a\\n::z").is_err());
+    assert!(decode::<Text>("t:\\日::z").is_err());
+    assert!(decode::<Text>("t:日本\\").is_err());
+    assert!(decode::<Text>("t:a::日\\:").is_err());
+}
+
+#[test]
+fn multibyte_text_beside_escapes_round_trips() {
+    round_trip(
+        Text {
+            value: "日:本".into(),
+            maybe: Some("é\\ü:".into()),
+            letter: '€',
+        },
+        "t:日\\:本:é\\\\ü\\::€",
+    );
+
+    assert_eq!(decode::<Text>("t:\\:日::\\:").unwrap().value, ":日");
+}

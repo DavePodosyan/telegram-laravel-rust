@@ -94,6 +94,19 @@ impl<A: CallbackData> View<A> {
         self
     }
 
+    /// The screen's text, as `render` drew it.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The buttons row by row as (label, data) pairs, where data is a button's encoded callback
+    /// data or its URL: `view.rows()?[0][0] == ("Language", "settings:Languages")`.
+    ///
+    /// Fails with the reason a send would when a button's value can't be encoded.
+    pub fn rows(&self) -> laravel::Result<Vec<Vec<(&str, &str)>>> {
+        self.keyboard.rows()
+    }
+
     pub(crate) fn into_screen(self) -> Screen {
         Screen {
             text: self.text,

@@ -26,8 +26,9 @@ const EXPIRED: &str = "This menu has expired.";
 /// Hands a tap on a registered menu's button to that menu: `None` when the update isn't one.
 ///
 /// Menus are matched before routes, so a catch-all route registered earlier can't swallow their
-/// taps. Data with the menu's prefix that doesn't decode as its action, such as an old button left
-/// after a deploy changed the action, expires the menu.
+/// taps. Only the owner's taps can change the menu: when the owner taps data with the menu's prefix
+/// that doesn't decode as its action, such as an old button left after a deploy changed the action,
+/// the menu expires.
 ///
 /// Taps on one message run one at a time. On a bot with conversations they also wait for the
 /// person's lock, and a conversation the tap starts or ends applies once it succeeds; the active
@@ -51,6 +52,14 @@ pub(crate) async fn handle_tap(bot: &Bot, ctx: Context) -> Option<laravel::Resul
 }
 
 async fn dispatch(menu: &Registered, ctx: Context, key: &MenuKey, data: String) -> laravel::Result<()> {
+    let Some(saved) = load(menu, key).await.map_err(CacheUnavailable::from)? else {
+        return expire(&ctx, key).await;
+    };
+
+    if ctx.from()?.id != saved.owner {
+        return ctx.answer_callback().text(FOREIGN).await;
+    }
+
     if let Err(error) = menu.runtime.decodes(&data) {
         tracing::warn!(
             bot = ctx.bot_name(),
@@ -61,18 +70,6 @@ async fn dispatch(menu: &Registered, ctx: Context, key: &MenuKey, data: String) 
         );
 
         return forget(&ctx, key).await;
-    }
-
-    tap(menu, ctx, key, data).await
-}
-
-async fn tap(menu: &Registered, ctx: Context, key: &MenuKey, data: String) -> laravel::Result<()> {
-    let Some(saved) = load(menu, key).await.map_err(CacheUnavailable::from)? else {
-        return expire(&ctx, key).await;
-    };
-
-    if ctx.from()?.id != saved.owner {
-        return ctx.answer_callback().text(FOREIGN).await;
     }
 
     let rest = data[menu.prefix.len()..].strip_prefix(':').unwrap_or_default();

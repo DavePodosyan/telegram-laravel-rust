@@ -72,6 +72,7 @@ enum SettingsAction {
     Rename,
     RenameThenFail,
     Cancel,
+    Toast,
 }
 
 impl CallbackData for SettingsAction {
@@ -126,6 +127,7 @@ impl Menu for Settings {
                 return Err(laravel::abort_with(500, "tap failed"));
             }
             SettingsAction::Cancel => ctx.end_conversation().await?,
+            SettingsAction::Toast => ctx.answer_callback().text("Saved").await?,
         }
 
         Ok(MenuFlow::Stay)
@@ -267,6 +269,21 @@ fn app() -> Application {
             app.instance(Calls::default());
         })
         .create()
+}
+
+async fn closed(_: Context, _: Next) -> laravel::Result<()> {
+    Ok(())
+}
+
+fn guarded_routes(bot: &mut Bot) {
+    bot.command("tally", open::<Tally>);
+    bot.middleware(closed).group(|bot| {
+        bot.menu::<Tally>();
+    });
+}
+
+fn guarded() -> Application {
+    configure(TelegramServiceProvider::routes(guarded_routes)).create()
 }
 
 fn conversing() -> Application {
@@ -709,6 +726,27 @@ async fn undecodable_menu_data_expires(app: Application) {
 }
 
 #[laravel::test(app = app)]
+async fn a_strangers_undecodable_tap_changes_nothing(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().from(1).chat(-100).text("/settings").await.assert_ok();
+    app.telegram()
+        .from(2)
+        .chat(-100)
+        .callback("settings:Gone")
+        .await
+        .assert_ok();
+
+    telegram.assert_sent("answerCallbackQuery", |p| p["text"] == "This isn't your menu.");
+    telegram.assert_sent_times("answerCallbackQuery", 1);
+    telegram.assert_not_sent("editMessageReplyMarkup");
+    assert_eq!(
+        app.telegram().chat(-100).menu::<Settings>().await,
+        Some(Settings::default())
+    );
+}
+
+#[laravel::test(app = app)]
 #[should_panic(
     expected = "The `settings` menu isn't registered on the `default` Telegram bot. Add `bot.menu::<menus::Copycat>()` to the bot's routes."
 )]
@@ -886,4 +924,47 @@ async fn menus_work_on_bots_without_conversations(app: Application) {
     app.telegram().tap(SettingsAction::Languages).await.assert_ok();
 
     telegram.assert_sent("editMessageText", |p| p["text"] == "Pick a language");
+}
+
+#[laravel::test(app = app)]
+async fn a_tap_can_answer_its_own_callback(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/settings").await.assert_ok();
+    app.telegram().tap(SettingsAction::Toast).await.assert_ok();
+
+    telegram.assert_sent("answerCallbackQuery", |p| p["text"] == "Saved");
+    telegram.assert_sent_times("answerCallbackQuery", 1);
+}
+
+#[laravel::test(app = guarded)]
+async fn a_tap_blocked_by_middleware_changes_nothing(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/tally").await.assert_ok();
+    app.telegram().tap(Add).await.assert_ok();
+
+    telegram.assert_sent_times("answerCallbackQuery", 1);
+    telegram.assert_sent("answerCallbackQuery", |p| p.get("text").is_none());
+    telegram.assert_not_sent("editMessageText");
+    telegram.assert_not_sent("editMessageReplyMarkup");
+    assert_eq!(app.telegram().menu::<Tally>().await, Some(Tally::default()));
+}
+
+#[test]
+fn render_can_be_checked_directly() {
+    let view = Settings {
+        lang: Lang::De,
+        screen: Screen::Languages,
+    }
+    .render();
+
+    assert_eq!(view.text(), "Pick a language");
+    assert_eq!(
+        view.rows().unwrap(),
+        [
+            vec![("English", "settings:Pick:En"), ("Deutsch", "settings:Pick:De")],
+            vec![("Back", "settings:Back"), ("Help", "https://example.com")],
+        ]
+    );
 }
