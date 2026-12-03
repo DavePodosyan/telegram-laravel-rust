@@ -590,6 +590,23 @@ mod tests {
     }
 
     #[laravel::test(app = app)]
+    async fn fallback_captures_middleware_where_it_is_registered(app: Application) {
+        let mut before = Bot::new();
+        before.fallback(one);
+        before.middleware(guard);
+
+        let mut after = Bot::new();
+        after.middleware(guard);
+        after.fallback(one);
+
+        assert_eq!(dispatch(&before, context(&app, message("zzz"))).await, ["one"]);
+        assert_eq!(
+            dispatch(&after, context(&app, message("zzz"))).await,
+            ["one", "guard", "one"]
+        );
+    }
+
+    #[laravel::test(app = app)]
     async fn addressed_commands_need_the_username(app: Application) {
         let mut bot = Bot::new();
         bot.command("start", start);

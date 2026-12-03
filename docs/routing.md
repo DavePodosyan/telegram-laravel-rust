@@ -73,7 +73,7 @@ bot.command("help", commands::help);   // no auth
 bot.middleware(auth);          // every route registered below
 
 bot.command("cards", cards::index);    // auth
-bot.fallback(commands::help);          // auth, wherever the fallback is registered
+bot.fallback(commands::help);          // auth (registered after it)
 ```
 
 `bot.middleware(m)` returns a `MiddlewareScope`. Dropping it, as above, appends the middleware to every route registered after it. Calling `.group(...)` on it applies the middleware only to the routes registered inside the closure, and it ends with the closure:
@@ -87,7 +87,7 @@ bot.middleware(admin_only).group(|bot| {
 bot.command("start", commands::start); // not behind admin_only
 ```
 
-Groups nest, and middleware runs outermost first, as [middleware](middleware.md) describes. Middleware runs only for updates that matched a route, including the fallback.
+Groups nest, and middleware runs outermost first, as [middleware](middleware.md) describes. Middleware runs only for updates that matched a route, including the fallback. The fallback is *tried* last but *captures* middleware where it is registered, like any route, so register it after the middleware it needs.
 
 ## Commands addressed to a bot
 
