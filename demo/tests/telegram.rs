@@ -365,6 +365,12 @@ async fn payment_then_refund(app: Application) {
         p["user_id"] == 1001 && p["telegram_payment_charge_id"] == "charge-42"
     });
     telegram.assert_sent("sendMessage", |p| p["text"] == "Refunded.");
+
+    app.telegram().text("/refund").await;
+
+    telegram.assert_sent_times("refundStarPayment", 1);
+    let replies = telegram.sent("sendMessage");
+    assert_eq!(replies.last().unwrap().params["text"], "Nothing to refund.");
 }
 
 #[laravel::test]
