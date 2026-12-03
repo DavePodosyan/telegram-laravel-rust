@@ -3,6 +3,8 @@ mod common;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use common::configure;
+use telegram_laravel::api::AsyncTelegramApi;
+use telegram_laravel::api::methods::{GetChatMemberCountParams, SendMessageParams};
 use telegram_laravel::testing::prelude::*;
 use telegram_laravel::{Bot, Client, Context, TelegramServiceProvider};
 
@@ -258,4 +260,62 @@ async fn assertions_on_a_missing_default_bot_panic(app: Application) {
         message.starts_with("No Telegram bot named `default` is registered. Registered bots: support."),
         "{message}"
     );
+}
+
+#[laravel::test(app = app)]
+#[should_panic(expected = "Forbidden: bot was blocked by the user")]
+async fn fail_makes_calls_error(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+    telegram.fail("sendMessage", 403, "Forbidden: bot was blocked by the user");
+
+    app.telegram().text("/start").await;
+}
+
+#[laravel::test(app = app)]
+async fn failures_carry_the_code_and_persist(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+    telegram.fail("sendMessage", 403, "Forbidden: bot was blocked by the user");
+    let params = SendMessageParams::builder().chat_id(1001).text("hi").build();
+
+    for _ in 0..2 {
+        match telegram.send_message(&params).await {
+            Err(telegram_laravel::api::Error::Api(response)) => {
+                assert_eq!(response.error_code, 403);
+                assert_eq!(response.description, "Forbidden: bot was blocked by the user");
+            }
+            other => panic!("expected a 403, got {other:?}"),
+        }
+    }
+
+    telegram.assert_sent_times("sendMessage", 2);
+}
+
+#[laravel::test(app = app)]
+async fn respond_replaces_a_failure(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+    telegram.fail("getChatMemberCount", 400, "Bad Request: chat not found");
+    telegram.respond("getChatMemberCount", json!(3));
+
+    let params = GetChatMemberCountParams::builder().chat_id(1001).build();
+
+    assert_eq!(telegram.get_chat_member_count(&params).await.unwrap().result, 3);
+}
+
+#[laravel::test(app = app)]
+async fn client_failures_only_affect_that_bot(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+    telegram
+        .bot("support")
+        .fail("sendMessage", 403, "Forbidden: bot was blocked by the user");
+
+    app.telegram().text("/start").await.assert_ok();
+    app.telegram()
+        .bot("support")
+        .text("/start")
+        .allow_errors()
+        .await
+        .assert_ok();
+
+    telegram.bot("default").assert_sent_times("sendMessage", 1);
+    telegram.bot("support").assert_sent_times("sendMessage", 1);
 }

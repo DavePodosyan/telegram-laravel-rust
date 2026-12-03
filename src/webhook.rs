@@ -11,6 +11,7 @@ use serde_json::Value;
 use crate::config::TelegramConfig;
 use crate::conversation::{handle_update, is_busy, is_cache_unavailable};
 use crate::handler::run_chain;
+use crate::reply::answer_if_needed;
 use crate::router::{Bot, addressed_username};
 use crate::{Context, Telegram};
 
@@ -27,6 +28,9 @@ pub(crate) struct Routers(pub HashMap<String, Arc<Bot>>);
 /// `2xx` for. Under the fake it answers `500` instead, so tests see the error. An update that
 /// waited too long for the same person's previous update, or whose conversation the cache store
 /// failed to load, answers `503`, so Telegram resends it.
+///
+/// Any other callback query that nothing answered is answered without text, so its button's
+/// spinner stops whether a handler took it, failed, or none matched.
 pub async fn webhook(
     Params(bot): Params<String>,
     telegram: Inject<Telegram>,
@@ -73,7 +77,13 @@ pub async fn webhook(
         None
     };
 
-    match handle_update(routes, ctx, username.as_deref()).await {
+    let result = handle_update(routes, ctx.clone(), username.as_deref()).await;
+
+    if !matches!(&result, Err(error) if is_busy(error) || is_cache_unavailable(error)) {
+        answer_if_needed(&ctx).await;
+    }
+
+    match result {
         Ok(()) => ok(),
         Err(error) if is_busy(&error) => {
             tracing::warn!(

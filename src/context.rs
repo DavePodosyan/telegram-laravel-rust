@@ -1,5 +1,6 @@
 use std::any::{Any, TypeId, type_name};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use frankenstein::types::{MaybeInaccessibleMessage, Message, User};
@@ -8,6 +9,7 @@ use frankenstein::updates::{Update, UpdateContent};
 use crate::callback_data::{self, CallbackData};
 use crate::client::Client;
 use crate::conversation::{ConversationKey, Intent, store};
+use crate::edit::EditBuilder;
 use crate::reply::{AnswerCallbackBuilder, ReplyBuilder};
 use crate::webhook::Routers;
 use crate::{Conversation, Ended, Flow};
@@ -35,6 +37,8 @@ struct ContextInner {
     callback_data: Option<String>,
     values: Arc<Values>,
     conversations: Arc<Mutex<Conversations>>,
+    /// Whether the update's callback query has been answered.
+    answered: Arc<AtomicBool>,
 }
 
 impl Context {
@@ -47,6 +51,7 @@ impl Context {
             callback_data: None,
             values: Arc::default(),
             conversations: Arc::default(),
+            answered: Arc::default(),
         }))
     }
 
@@ -60,6 +65,7 @@ impl Context {
             callback_data,
             values: self.0.values.clone(),
             conversations: self.0.conversations.clone(),
+            answered: self.0.answered.clone(),
         }))
     }
 
@@ -209,8 +215,26 @@ impl Context {
     }
 
     /// Answers the update's callback query, which stops the button's loading spinner.
+    ///
+    /// A callback query nothing answered is answered without text once the update has been handled.
     pub fn answer_callback(&self) -> AnswerCallbackBuilder {
         AnswerCallbackBuilder::new(self.clone())
+    }
+
+    /// Edits the message whose button was pressed, replacing its text.
+    ///
+    /// Telegram drops the message's buttons unless the edit sends a keyboard again. Editing to the
+    /// same text and buttons succeeds.
+    pub fn edit(&self, text: impl Into<String>) -> EditBuilder {
+        EditBuilder::new(self.clone(), text.into())
+    }
+
+    pub(crate) fn mark_answered(&self) {
+        self.0.answered.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn answered(&self) -> bool {
+        self.0.answered.load(Ordering::Relaxed)
     }
 
     /// Starts `conversation` for the person behind this update, replacing the conversation they're in.
@@ -311,7 +335,7 @@ impl Context {
         self.0.conversations.lock().unwrap().running = name;
     }
 
-    fn missing(&self, problem: &str, call: &str) -> laravel::Error {
+    pub(crate) fn missing(&self, problem: &str, call: &str) -> laravel::Error {
         laravel::abort_with(
             500,
             format!(

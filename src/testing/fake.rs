@@ -4,6 +4,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
+use frankenstein::response::ErrorResponse;
 use frankenstein::types::{BotFullInfo, Chat, ChatType, Message};
 use serde_json::{Value, json};
 
@@ -173,6 +174,13 @@ struct SentMessage {
     buttons: Vec<String>,
 }
 
+/// A Telegram error the fake answers with: `error_code` and `description`.
+#[derive(Clone)]
+struct Failure {
+    code: u16,
+    description: String,
+}
+
 /// The message a test's button press lands on.
 pub(crate) struct Tapped {
     pub message_id: i32,
@@ -183,6 +191,8 @@ pub(crate) struct Tapped {
 pub(crate) struct FakeState {
     sent: Mutex<Vec<SentCall>>,
     responses: Mutex<HashMap<String, Value>>,
+    /// Failures by method, for one bot (`Some`) or every bot (`None`).
+    failures: Mutex<HashMap<(Option<String>, String), Failure>>,
     next_message_id: Mutex<i32>,
     messages: Mutex<Vec<SentMessage>>,
 }
@@ -279,8 +289,39 @@ impl FakeState {
         panic!("Expected {who} {expectation}\n\n{listing}");
     }
 
+    fn fail_with(&self, bot: Option<&str>, method: &str, code: u16, description: &str) {
+        let failure = Failure {
+            code,
+            description: description.to_owned(),
+        };
+
+        self.failures
+            .lock()
+            .unwrap()
+            .insert((bot.map(str::to_owned), method.to_owned()), failure);
+    }
+
+    /// The failure set for `method` on this bot, else on every bot.
+    fn failure(&self, bot: &str, method: &str) -> Option<Failure> {
+        let failures = self.failures.lock().unwrap();
+
+        failures
+            .get(&(Some(bot.to_owned()), method.to_owned()))
+            .or_else(|| failures.get(&(None, method.to_owned())))
+            .cloned()
+    }
+
     fn result(&self, bot: &str, call: &Call) -> Result<Value, frankenstein::Error> {
         let method = call.method.as_str();
+
+        if let Some(failure) = self.failure(bot, method) {
+            return Err(frankenstein::Error::Api(ErrorResponse {
+                ok: false,
+                description: failure.description,
+                error_code: failure.code.into(),
+                parameters: None,
+            }));
+        }
 
         if let Some(result) = self.responses.lock().unwrap().get(method) {
             return Ok(result.clone());
@@ -515,7 +556,7 @@ impl Telegram {
         })
     }
 
-    /// Sets the `result` the fake returns for `method`.
+    /// Sets the `result` the fake returns for `method`, replacing any failure set with [`fail`](Telegram::fail).
     ///
     /// # Panics
     ///
@@ -523,7 +564,21 @@ impl Telegram {
     pub fn respond(&self, method: &str, result: Value) {
         let state = require_fake(&self.fake, "Telegram::respond() needs");
 
+        state.failures.lock().unwrap().retain(|(_, failed), _| failed != method);
         state.responses.lock().unwrap().insert(method.to_owned(), result);
+    }
+
+    /// Makes every bot's calls to `method` fail as Telegram would, with `code` and `description`,
+    /// such as `telegram.fail("sendMessage", 403, "Forbidden: bot was blocked by the user")`.
+    ///
+    /// The calls are still recorded. The failure lasts for the rest of the test, or until
+    /// [`respond`](Telegram::respond) sets a result for `method`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when this isn't the fake.
+    pub fn fail(&self, method: &str, code: u16, description: &str) {
+        require_fake(&self.fake, "Telegram::fail() needs").fail_with(None, method, code, description);
     }
 
     /// The requests sent to `method` through any bot.
@@ -575,6 +630,19 @@ impl Telegram {
 }
 
 impl Client {
+    /// Makes this bot's calls to `method` fail as Telegram would, with `code` and `description`.
+    ///
+    /// The calls are still recorded. The failure lasts for the rest of the test, or until
+    /// [`Telegram::respond`] sets a result for `method`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when this isn't the fake.
+    pub fn fail(&self, method: &str, code: u16, description: &str) {
+        self.fake_state()
+            .fail_with(Some(self.bot_name()), method, code, description);
+    }
+
     /// The requests sent to `method` through this bot.
     ///
     /// # Panics

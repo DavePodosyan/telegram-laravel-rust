@@ -13,7 +13,7 @@ use frankenstein::updates::UpdateContent;
 use crate::client::describe;
 use crate::context::Context;
 
-type BoxFuture<T> = Pin<Box<dyn Future<Output = laravel::Result<T>> + Send>>;
+pub(crate) type BoxFuture<T> = Pin<Box<dyn Future<Output = laravel::Result<T>> + Send>>;
 
 /// Any keyboard frankenstein offers, or a [`Keyboard`](crate::Keyboard), so `.keyboard(...)` takes it without wrapping.
 pub trait IntoReplyMarkup {
@@ -174,8 +174,36 @@ impl IntoFuture for AnswerCallbackBuilder {
                 .answer_callback_query(&params)
                 .await
                 .map_err(|error| laravel::abort_with(500, describe(&error)))?;
+            self.ctx.mark_answered();
 
             Ok(())
         })
+    }
+}
+
+/// Answers the update's callback query without text, unless something answered it already.
+///
+/// A failure is logged at debug level: the spinner stops on its own after a while.
+pub(crate) async fn answer_if_needed(ctx: &Context) {
+    let UpdateContent::CallbackQuery(query) = &ctx.update().content else {
+        return;
+    };
+
+    if ctx.answered() {
+        return;
+    }
+
+    let params = AnswerCallbackQueryParams::builder()
+        .callback_query_id(query.id.clone())
+        .build();
+
+    match ctx.api().answer_callback_query(&params).await {
+        Ok(_) => ctx.mark_answered(),
+        Err(error) => tracing::debug!(
+            bot = ctx.bot_name(),
+            update_id = ctx.update().update_id,
+            error = %describe(&error),
+            "Couldn't answer the Telegram callback query automatically"
+        ),
     }
 }

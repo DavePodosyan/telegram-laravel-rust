@@ -149,6 +149,46 @@ async fn data_of_a_message(ctx: Context) -> laravel::Result<()> {
     Ok(())
 }
 
+#[derive(Serialize, Deserialize)]
+struct Done;
+
+impl CallbackData for Done {
+    const PREFIX: &'static str = "done";
+}
+
+#[derive(Serialize, Deserialize)]
+struct Ack;
+
+impl CallbackData for Ack {
+    const PREFIX: &'static str = "ack";
+}
+
+#[derive(Serialize, Deserialize)]
+struct Boom;
+
+impl CallbackData for Boom {
+    const PREFIX: &'static str = "boom";
+}
+
+async fn thank(ctx: Context) -> laravel::Result<()> {
+    ctx.edit("Thanks").keyboard(Keyboard::new()).await?;
+    ctx.reply("edited").await?;
+
+    Ok(())
+}
+
+async fn acknowledge(ctx: Context) -> laravel::Result<()> {
+    ctx.answer_callback().text("hi").await
+}
+
+async fn explode(_: Context) -> laravel::Result<()> {
+    Err(laravel::abort_with(500, "boom"))
+}
+
+async fn edit_a_message(ctx: Context) -> laravel::Result<()> {
+    ctx.edit("Nope").await
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct Survey;
 
@@ -183,6 +223,10 @@ fn routes(bot: &mut Bot) {
     bot.command("demo", demo_buttons);
     bot.command("survey", survey);
     bot.command("data", data_of_a_message);
+    bot.command("edit", edit_a_message);
+    bot.callback_data::<Done, _>(thank);
+    bot.callback_data::<Ack, _>(acknowledge);
+    bot.callback_data::<Boom, _>(explode);
     bot.conversation::<Survey>();
     bot.callback_data::<Vote, _>(vote);
     bot.callback("demo:", raw);
@@ -403,4 +447,108 @@ async fn ctx_data_explains_wrong_updates(app: Application) {
     app.swap(Telegram::fake());
 
     app.telegram().text("/data").await;
+}
+
+#[laravel::test(app = app)]
+async fn edit_changes_the_tapped_message(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/plain").await.assert_ok();
+    app.telegram().text("/poll").await.assert_ok();
+    app.telegram().tap(Done).await.assert_ok();
+
+    telegram.assert_sent("editMessageText", |p| {
+        p["chat_id"] == 1001
+            && p["message_id"] == 2
+            && p["text"] == "Thanks"
+            && p["reply_markup"]["inline_keyboard"] == serde_json::json!([])
+    });
+    telegram.assert_sent("sendMessage", |p| p["text"] == "edited");
+}
+
+#[laravel::test(app = app)]
+async fn not_modified_is_success(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+    telegram.fail(
+        "editMessageText",
+        400,
+        "Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message",
+    );
+
+    app.telegram().tap(Done).await.assert_ok();
+
+    telegram.assert_sent_times("editMessageText", 1);
+    telegram.assert_sent("sendMessage", |p| p["text"] == "edited");
+}
+
+#[laravel::test(app = app)]
+#[should_panic(
+    expected = "(`message`) isn't a button press on a message. Check ctx.update() before calling ctx.edit()"
+)]
+async fn edit_explains_wrong_updates(app: Application) {
+    app.swap(Telegram::fake());
+
+    app.telegram().text("/edit").await;
+}
+
+#[laravel::test(app = app)]
+async fn taps_are_answered_automatically(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().tap(vote_yes()).await.assert_ok();
+
+    telegram.assert_sent_times("answerCallbackQuery", 1);
+    telegram.assert_sent("answerCallbackQuery", |p| {
+        p["callback_query_id"] == "1" && p.as_object().is_some_and(|params| params.len() == 1)
+    });
+}
+
+#[laravel::test(app = app)]
+async fn taps_the_handler_answered_arent_answered_again(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().tap(Ack).await.assert_ok();
+
+    telegram.assert_sent_times("answerCallbackQuery", 1);
+    telegram.assert_sent("answerCallbackQuery", |p| p["text"] == "hi");
+}
+
+#[laravel::test(app = app)]
+async fn failing_taps_are_answered(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().tap(Boom).allow_errors().await.assert_ok();
+
+    telegram.assert_sent_times("answerCallbackQuery", 1);
+}
+
+#[laravel::test(app = tap_app)]
+async fn unmatched_taps_are_answered(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().callback("nothing").await.assert_ok();
+    app.telegram().callback("vote:x").await.assert_ok();
+
+    telegram.assert_sent_times("answerCallbackQuery", 2);
+    assert!(Calls::all().await.is_empty());
+}
+
+#[laravel::test(app = app)]
+async fn conversation_steps_receiving_taps_are_answered(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/survey").await.assert_ok();
+    app.telegram().callback("old:1").await.assert_ok();
+
+    assert_eq!(Calls::all().await, ["survey handled"]);
+    telegram.assert_sent_times("answerCallbackQuery", 1);
+}
+
+#[laravel::test(app = app)]
+async fn messages_arent_answered(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/plain").await.assert_ok();
+
+    telegram.assert_not_sent("answerCallbackQuery");
 }
