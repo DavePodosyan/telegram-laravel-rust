@@ -191,7 +191,7 @@ impl SendAnnouncement {
 
 `pace(chat_id)` checks the bot's overall limit and the chat's message limit without counting a call. When either is full, it returns Laravel Rust's `TooManyAttempts`, and `??` hands it to the queue, which puts the job back until the limit allows it. Use `retry_for` rather than `tries`, since a job may be released many times, and `max_errors` to fail it after a few real errors. `telegram.bot("admin").pace(..)` checks another bot's limits. With pacing off, every chat fits. The outer error is a cache failure, which fails the attempt like any other error.
 
-To keep messages to one chat in order, dispatch them as a chain with `queue::chain`: a released job pauses the chain until it goes through. If one job fails for good, the rest of the chain doesn't run. The demo's `/burst` command does this, so it needs a real queue, such as `QUEUE_CONNECTION=database`, and a running worker. On the `sync` connection, each job of a long chain runs inside the one before it, and 40 of them overflow the stack.
+To keep messages to one chat in order, dispatch them as a chain with `queue::chain`: a released job pauses the chain until it goes through. If one job fails for good, the rest of the chain doesn't run, and failing is the only way a job can stop its chain. The demo's `/burst` command does this. When the person has blocked the bot, its messages return `Ok` rather than fail, so the chain runs on and each later message gets its own quick `403` and is skipped. The command needs a real queue, such as `QUEUE_CONNECTION=database`, and a running worker. On the `sync` connection, each job of a long chain runs inside the one before it, and 40 of them overflow the stack.
 
 ### Turning pacing off
 

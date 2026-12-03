@@ -24,7 +24,8 @@ pub async fn burst(ctx: Context) -> laravel::Result<()> {
 ///
 /// The burst's messages are a chain, so they arrive in order. A message that would exceed the
 /// chat's limit goes back on the queue, pausing the chain, until the limit allows it. A message
-/// that fails for good ends the burst.
+/// that fails for good ends the burst, except when the person blocked the bot or is gone: that
+/// message succeeds without sending, and so does each one after it.
 #[derive(Queueable)]
 pub struct BurstMessage {
     pub chat_id: i64,
@@ -42,7 +43,8 @@ impl BurstMessage {
             .build();
         match telegram.send_message(&params).await {
             Ok(_) => Ok(()),
-            // Blocked or gone: the rest of the chain has nobody to read it.
+            // Blocked or gone. A chain only stops when a job fails, which would report it, so the
+            // rest of the chain runs on: each later message gets its own quick 403 and is skipped.
             Err(error) if error.is_unreachable() => Ok(()),
             Err(error) => Err(error.into()),
         }
