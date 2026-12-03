@@ -19,6 +19,14 @@ pub(crate) enum StepError {
     Failed(laravel::Error),
 }
 
+impl StepError {
+    pub(crate) fn into_error(self) -> laravel::Error {
+        match self {
+            Self::Stale(error) | Self::Failed(error) => error,
+        }
+    }
+}
+
 /// A conversation type with its type erased, so a bot can hold many of them.
 pub(crate) trait Runtime: Send + Sync {
     /// Runs `handle` on the saved `state`, returning the flow and the state to save.
@@ -65,6 +73,7 @@ impl<C: Conversation> Runtime for Typed<C> {
 pub(crate) struct Registered {
     pub name: &'static str,
     pub timeout: Duration,
+    #[expect(dead_code, reason = "read once commands can interrupt conversations")]
     pub captures_everything: bool,
     pub middleware: Vec<ErasedMiddleware>,
     pub runtime: Arc<dyn Runtime>,

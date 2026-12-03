@@ -1,5 +1,6 @@
 //! Multi-step conversations whose state lives in the Laravel cache.
 
+mod dispatch;
 mod registry;
 pub(crate) mod store;
 
@@ -7,9 +8,11 @@ use std::time::Duration;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 use crate::Context;
 
+pub(crate) use dispatch::handle_update;
 pub(crate) use registry::Registered;
 #[doc(hidden)]
 pub use store::{ConversationKey, Saved};
@@ -61,4 +64,19 @@ pub trait Conversation: Serialize + DeserializeOwned + Send + Sync + 'static {
 
         async { Ok(()) }
     }
+}
+
+/// A handler that starts `C::default()`: `bot.command("signup", start::<Signup>)`.
+pub async fn start<C: Conversation + Default>(ctx: Context) -> laravel::Result<()> {
+    ctx.start(C::default()).await
+}
+
+/// A start or end recorded on the [`Context`], applied once the update has been handled without an error.
+pub(crate) enum Intent {
+    Start {
+        name: &'static str,
+        state: Value,
+        timeout: Duration,
+    },
+    End,
 }

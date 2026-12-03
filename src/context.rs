@@ -6,9 +6,21 @@ use frankenstein::types::{MaybeInaccessibleMessage, Message, User};
 use frankenstein::updates::{Update, UpdateContent};
 
 use crate::client::Client;
+use crate::conversation::{ConversationKey, Intent, store};
 use crate::reply::{AnswerCallbackBuilder, ReplyBuilder};
+use crate::webhook::Routers;
+use crate::{Conversation, Flow};
 
 type Values = Mutex<HashMap<TypeId, Box<dyn Any + Send + Sync>>>;
+
+/// What this update asked of conversations, applied once the whole update succeeds.
+#[derive(Default)]
+struct Conversations {
+    /// The last start or end recorded, with the conversation whose step was running when it was recorded.
+    intent: Option<(Intent, Option<&'static str>)>,
+    /// The conversation whose step is handling this update.
+    running: Option<&'static str>,
+}
 
 /// One incoming update, the bot that received it, and typed values shared between middleware and handlers.
 #[derive(Clone)]
@@ -21,6 +33,7 @@ struct ContextInner {
     command_args: Option<String>,
     callback_data: Option<String>,
     values: Arc<Values>,
+    conversations: Arc<Mutex<Conversations>>,
 }
 
 impl Context {
@@ -32,6 +45,7 @@ impl Context {
             command_args: None,
             callback_data: None,
             values: Arc::default(),
+            conversations: Arc::default(),
         }))
     }
 
@@ -44,6 +58,7 @@ impl Context {
             command_args,
             callback_data,
             values: self.0.values.clone(),
+            conversations: self.0.conversations.clone(),
         }))
     }
 
@@ -180,6 +195,101 @@ impl Context {
     /// Answers the update's callback query, which stops the button's loading spinner.
     pub fn answer_callback(&self) -> AnswerCallbackBuilder {
         AnswerCallbackBuilder::new(self.clone())
+    }
+
+    /// Starts `conversation` for the person behind this update, replacing the conversation they're in.
+    ///
+    /// Its `start` runs right away. It becomes the active conversation once the update has been handled
+    /// without an error, unless `start` returned [`Flow::End`] or [`Flow::Pass`].
+    pub async fn start<C: Conversation>(&self, mut conversation: C) -> laravel::Result<()> {
+        if ConversationKey::for_update(self).is_none() {
+            return Err(laravel::abort_with(
+                500,
+                format!(
+                    "This Telegram update (`{}`) can't start a conversation. Only messages and button presses with a sender and a chat can; start it from a command, message or callback route.",
+                    self.kind(),
+                ),
+            ));
+        }
+
+        let routers = laravel::resolve::<Routers>().await?;
+
+        if !routers
+            .0
+            .get(self.bot_name())
+            .is_some_and(|bot| bot.registered(C::NAME).is_some())
+        {
+            return Err(laravel::abort_with(
+                500,
+                format!(
+                    "The `{}` conversation isn't registered on the `{}` Telegram bot. Add `bot.conversation::<{}>()` to the bot's routes.",
+                    C::NAME,
+                    self.bot_name(),
+                    type_name::<C>(),
+                ),
+            ));
+        }
+
+        if self.running_conversation() == Some(C::NAME) {
+            return Err(laravel::abort_with(
+                500,
+                format!(
+                    "The `{}` conversation is already handling this update, so it can't start again. Check ctx.conversation_active() before calling ctx.start(..).",
+                    C::NAME,
+                ),
+            ));
+        }
+
+        if conversation.start(self.clone()).await? == Flow::Wait {
+            let state = serde_json::to_value(&conversation)?;
+
+            self.record(Intent::Start {
+                name: C::NAME,
+                state,
+                timeout: C::TIMEOUT,
+            });
+        }
+
+        Ok(())
+    }
+
+    /// Ends the conversation the person behind this update is in, if any, once the update has been handled without an error.
+    pub async fn end_conversation(&self) -> laravel::Result<()> {
+        self.record(Intent::End);
+
+        Ok(())
+    }
+
+    /// Whether the person behind this update is in a conversation, such as one this update is answering.
+    pub async fn conversation_active(&self) -> laravel::Result<bool> {
+        if self.running_conversation().is_some() {
+            return Ok(true);
+        }
+
+        let Some(key) = ConversationKey::for_update(self) else {
+            return Ok(false);
+        };
+
+        Ok(store::load(&key).await?.is_some())
+    }
+
+    fn record(&self, intent: Intent) {
+        let mut conversations = self.0.conversations.lock().unwrap();
+
+        conversations.intent = Some((intent, conversations.running));
+    }
+
+    /// Takes the start or end recorded during this update, with the conversation whose step recorded it.
+    pub(crate) fn take_intent(&self) -> Option<(Intent, Option<&'static str>)> {
+        self.0.conversations.lock().unwrap().intent.take()
+    }
+
+    pub(crate) fn running_conversation(&self) -> Option<&'static str> {
+        self.0.conversations.lock().unwrap().running
+    }
+
+    pub(crate) fn set_running_conversation(&self, name: Option<&'static str>) {
+        self.0.conversations.lock().unwrap().running = name;
     }
 
     fn missing(&self, problem: &str, call: &str) -> laravel::Error {

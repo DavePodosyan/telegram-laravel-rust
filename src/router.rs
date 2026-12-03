@@ -157,7 +157,6 @@ impl Bot {
         self
     }
 
-    #[allow(dead_code)]
     pub(crate) fn registered(&self, name: &str) -> Option<&Registered> {
         self.conversations.get(name)
     }

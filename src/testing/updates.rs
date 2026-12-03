@@ -95,7 +95,7 @@ impl UpdateBuilder<'_> {
         self
     }
 
-    /// Sets the chat id. The default is the sender's id.
+    /// Sets the chat id. The default is the sender's private chat; a negative id is a group the sender writes in.
     pub fn chat(mut self, chat_id: i64) -> Self {
         self.chat = Some(chat_id);
         self
@@ -135,7 +135,11 @@ impl UpdateBuilder<'_> {
 fn build(kind: &Kind, from: u64, chat: Option<i64>) -> Value {
     let user = json!({"id": from, "is_bot": false, "first_name": "Test"});
     let chat_id = chat.unwrap_or(from as i64);
-    let chat = json!({"id": chat_id, "type": "private", "first_name": "Test"});
+    let chat = if chat_id < 0 {
+        json!({"id": chat_id, "type": "group", "title": "Test group"})
+    } else {
+        json!({"id": chat_id, "type": "private", "first_name": "Test"})
+    };
 
     let mut update = match kind {
         Kind::Text(text) => json!({"message": {
@@ -308,6 +312,19 @@ mod tests {
         };
         assert_eq!(message.chat.id, 77);
         assert!(message.from.unwrap().is_bot);
+    }
+
+    #[test]
+    fn negative_chat_ids_build_a_group_with_the_sender() {
+        let value = build(&Kind::Text("hi".into()), 5, Some(-100));
+        let update: Update = serde_json::from_value(value.clone()).expect("the update should deserialize");
+
+        assert_eq!(value["message"]["chat"]["type"], "group");
+        let UpdateContent::Message(message) = update.content else {
+            panic!("expected a message");
+        };
+        assert_eq!(message.chat.id, -100);
+        assert_eq!(message.from.unwrap().id, 5);
     }
 
     #[test]

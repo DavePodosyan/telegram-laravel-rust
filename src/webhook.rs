@@ -9,6 +9,7 @@ use laravel::prelude::{Inject, IntoResponse, Params, Request, Response, StatusCo
 use serde_json::Value;
 
 use crate::config::TelegramConfig;
+use crate::conversation::handle_update;
 use crate::handler::run_chain;
 use crate::router::{Bot, addressed_username};
 use crate::{Context, Telegram};
@@ -70,15 +71,7 @@ pub async fn webhook(
         None
     };
 
-    let Some(matched) = routes.find(&ctx, username.as_deref()) else {
-        tracing::debug!(bot, update_id, "No Telegram route matched the update");
-
-        return ok();
-    };
-
-    let ctx = ctx.with_match(matched.command_args, matched.callback_data);
-
-    match run_guarded(&matched.middleware, matched.handler, ctx).await {
+    match handle_update(routes, ctx, username.as_deref()).await {
         Ok(()) => ok(),
         Err(error) if telegram.is_fake() && request.header(ALLOW_ERRORS_HEADER) != Some("1") => {
             Ok(IntoResponse::into_response((
@@ -97,7 +90,7 @@ pub async fn webhook(
 }
 
 /// Runs the chain, turning a panic into an error so it gets the same `200` as any failed handler.
-async fn run_guarded(
+pub(crate) async fn run_guarded(
     middleware: &[crate::handler::ErasedMiddleware],
     handler: crate::handler::ErasedHandler,
     ctx: Context,

@@ -1,0 +1,331 @@
+mod common;
+
+use std::sync::Mutex;
+
+use common::configure;
+use serde::{Deserialize, Serialize};
+use telegram_laravel::testing::prelude::*;
+use telegram_laravel::{Bot, Context, Conversation, Ended, Flow, Next, TelegramServiceProvider, start};
+
+#[derive(Default)]
+struct Calls(Mutex<Vec<String>>);
+
+impl Calls {
+    async fn push(entry: impl Into<String>) -> laravel::Result<()> {
+        laravel::resolve::<Calls>().await?.0.lock().unwrap().push(entry.into());
+
+        Ok(())
+    }
+
+    async fn all() -> Vec<String> {
+        laravel::resolve::<Calls>().await.unwrap().0.lock().unwrap().clone()
+    }
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Signup {
+    step: SignupStep,
+    name: String,
+}
+
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+enum SignupStep {
+    #[default]
+    Name,
+    Age,
+}
+
+impl Conversation for Signup {
+    const NAME: &'static str = "signup";
+
+    async fn start(&mut self, ctx: Context) -> laravel::Result<Flow> {
+        ctx.reply("What's your name?").await?;
+
+        Ok(Flow::Wait)
+    }
+
+    async fn handle(&mut self, ctx: Context) -> laravel::Result<Flow> {
+        let Some(text) = ctx.text() else {
+            ctx.reply("Please answer with text.").await?;
+            return Ok(Flow::Wait);
+        };
+
+        match text {
+            "stop" => {
+                ctx.end_conversation().await?;
+                return Ok(Flow::Wait);
+            }
+            "boom" => {
+                ctx.end_conversation().await?;
+                return Err(laravel::abort_with(500, "the step broke"));
+            }
+            _ => {}
+        }
+
+        match self.step {
+            SignupStep::Name => {
+                self.name = text.to_owned();
+                self.step = SignupStep::Age;
+                ctx.reply("How old are you?").await?;
+
+                Ok(Flow::Wait)
+            }
+            SignupStep::Age if text == "checkout" => {
+                ctx.start(Checkout::default()).await?;
+                self.name = "changed after handing over".to_owned();
+
+                Ok(Flow::Wait)
+            }
+            SignupStep::Age => {
+                Calls::push(format!("signed up {} aged {text}", self.name)).await?;
+                ctx.reply("Thanks, you're signed up.").await?;
+
+                Ok(Flow::End)
+            }
+        }
+    }
+
+    async fn ended(&mut self, _: Context, reason: Ended) -> laravel::Result<()> {
+        Calls::push(format!("signup ended: {reason:?}")).await
+    }
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Checkout {
+    item: String,
+}
+
+impl Conversation for Checkout {
+    const NAME: &'static str = "checkout";
+
+    async fn start(&mut self, ctx: Context) -> laravel::Result<Flow> {
+        ctx.reply("What would you like?").await?;
+
+        Ok(Flow::Wait)
+    }
+
+    async fn handle(&mut self, _: Context) -> laravel::Result<Flow> {
+        Ok(Flow::Wait)
+    }
+
+    async fn ended(&mut self, _: Context, reason: Ended) -> laravel::Result<()> {
+        Calls::push(format!("checkout ended: {reason:?}")).await
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Unregistered;
+
+impl Conversation for Unregistered {
+    const NAME: &'static str = "unregistered";
+
+    async fn start(&mut self, _: Context) -> laravel::Result<Flow> {
+        Ok(Flow::Wait)
+    }
+
+    async fn handle(&mut self, _: Context) -> laravel::Result<Flow> {
+        Ok(Flow::Wait)
+    }
+}
+
+#[derive(Clone)]
+struct Greeting(&'static str);
+
+#[derive(Default, Serialize, Deserialize)]
+struct Echo;
+
+impl Conversation for Echo {
+    const NAME: &'static str = "echo";
+
+    async fn start(&mut self, _: Context) -> laravel::Result<Flow> {
+        Ok(Flow::Wait)
+    }
+
+    async fn handle(&mut self, ctx: Context) -> laravel::Result<Flow> {
+        ctx.reply(ctx.get::<Greeting>()?.0).await?;
+
+        Ok(Flow::Wait)
+    }
+}
+
+async fn route(ctx: Context) -> laravel::Result<()> {
+    ctx.reply("route").await?;
+
+    Ok(())
+}
+
+async fn start_unregistered(ctx: Context) -> laravel::Result<()> {
+    ctx.start(Unregistered).await
+}
+
+async fn greet(ctx: Context, next: Next) -> laravel::Result<()> {
+    ctx.set(Greeting("hello from the conversation's middleware"));
+
+    next.run(ctx).await
+}
+
+fn routes(bot: &mut Bot) {
+    bot.conversation::<Signup>();
+    bot.conversation::<Checkout>();
+    bot.command("signup", start::<Signup>);
+    bot.command("unregistered", start_unregistered);
+    bot.message(route);
+}
+
+fn guarded_routes(bot: &mut Bot) {
+    bot.command("echo", start::<Echo>);
+    bot.middleware(greet);
+    bot.conversation::<Echo>();
+}
+
+fn app() -> Application {
+    configure(TelegramServiceProvider::routes(routes))
+        .with_services(|app| {
+            app.instance(Calls::default());
+        })
+        .create()
+}
+
+fn guarded() -> Application {
+    configure(TelegramServiceProvider::routes(guarded_routes)).create()
+}
+
+fn texts(telegram: &Telegram) -> Vec<String> {
+    telegram
+        .sent("sendMessage")
+        .iter()
+        .map(|call| call.params["text"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+#[laravel::test(app = app)]
+async fn starting_asks_the_first_question(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/signup").await.assert_ok();
+
+    telegram.assert_sent("sendMessage", |p| p["text"] == "What's your name?");
+    let signup = app.telegram().conversation::<Signup>().await.expect("signup is active");
+    assert_eq!(signup.step, SignupStep::Name);
+}
+
+#[laravel::test(app = app)]
+async fn answers_go_to_the_conversation_not_the_routes(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/signup").await;
+    app.telegram().text("Dav").await;
+
+    assert_eq!(texts(&telegram), ["What's your name?", "How old are you?"]);
+    let signup = app.telegram().conversation::<Signup>().await.expect("signup is active");
+    assert_eq!(signup.name, "Dav");
+    assert_eq!(signup.step, SignupStep::Age);
+}
+
+#[laravel::test(app = app)]
+async fn ending_deletes_the_state(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/signup").await;
+    app.telegram().text("Dav").await;
+    app.telegram().text("30").await;
+
+    telegram.assert_sent("sendMessage", |p| p["text"] == "Thanks, you're signed up.");
+    assert_eq!(Calls::all().await, ["signed up Dav aged 30"]);
+    assert!(app.telegram().conversation::<Signup>().await.is_none());
+
+    app.telegram().text("hello").await;
+    assert_eq!(texts(&telegram).last().unwrap(), "route");
+}
+
+#[laravel::test(app = app)]
+async fn end_conversation_from_a_handler_cancels(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/signup").await;
+    app.telegram().text("stop").await;
+
+    assert!(app.telegram().conversation::<Signup>().await.is_none());
+    assert!(Calls::all().await.is_empty(), "ended ran: {:?}", Calls::all().await);
+
+    app.telegram().text("hello").await;
+    assert_eq!(texts(&telegram).last().unwrap(), "route");
+}
+
+#[laravel::test(app = app)]
+async fn starting_from_a_step_hands_over(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/signup").await;
+    app.telegram().text("Dav").await;
+    app.telegram().text("checkout").await;
+
+    telegram.assert_sent("sendMessage", |p| p["text"] == "What would you like?");
+    let checkout = app
+        .telegram()
+        .conversation::<Checkout>()
+        .await
+        .expect("checkout is active");
+    assert_eq!(checkout.item, "");
+    assert!(Calls::all().await.is_empty(), "ended ran: {:?}", Calls::all().await);
+}
+
+#[laravel::test(app = app)]
+async fn a_failing_step_keeps_the_previous_state(app: Application) {
+    app.swap(Telegram::fake());
+
+    app.telegram().text("/signup").await;
+    app.telegram().text("Dav").await;
+    app.telegram().text("boom").allow_errors().await.assert_ok();
+
+    let signup = app
+        .telegram()
+        .conversation::<Signup>()
+        .await
+        .expect("signup is still active");
+    assert_eq!(signup.step, SignupStep::Age);
+    assert_eq!(signup.name, "Dav");
+    assert!(Calls::all().await.is_empty(), "ended ran: {:?}", Calls::all().await);
+}
+
+#[laravel::test(app = app)]
+#[should_panic(expected = "bot.conversation::<")]
+async fn start_without_registration_explains(app: Application) {
+    app.swap(Telegram::fake());
+
+    app.telegram().text("/unregistered").await;
+}
+
+#[laravel::test(app = app)]
+async fn group_members_have_separate_conversations(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().chat(-100).from(1).text("/signup").await;
+    app.telegram().chat(-100).from(2).text("hi").await;
+    app.telegram().chat(-100).from(1).text("Dav").await;
+
+    assert_eq!(texts(&telegram), ["What's your name?", "route", "How old are you?"]);
+    let signup = app.telegram().chat(-100).from(1).conversation::<Signup>().await;
+    assert_eq!(signup.expect("user 1's signup is active").name, "Dav");
+    assert!(
+        app.telegram()
+            .chat(-100)
+            .from(2)
+            .conversation::<Signup>()
+            .await
+            .is_none()
+    );
+    assert!(app.telegram().from(1).conversation::<Signup>().await.is_none());
+}
+
+#[laravel::test(app = guarded)]
+async fn steps_run_behind_the_conversations_middleware(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/echo").await;
+    app.telegram().text("anything").await;
+
+    telegram.assert_sent("sendMessage", |p| {
+        p["text"] == "hello from the conversation's middleware"
+    });
+}
