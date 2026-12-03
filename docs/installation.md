@@ -50,7 +50,7 @@ To run more than one bot, see [multiple bots](multiple-bots.md).
 
 ## Webhook
 
-Point Telegram at `POST /api/telegram/{bot}/webhook`, where `{bot}` is the bot's name (`default` for the first bot), and pass the same secret as `secret_token` to `setWebhook`:
+Point Telegram at `POST /api/telegram/{bot}/webhook`, where `{bot}` is the name the bot was registered under (`default` for the bot registered with `TelegramServiceProvider::routes(..)` or as `bot("default", ..)`), and pass the same secret as `secret_token` to `setWebhook`:
 
 ```text
 https://example.com/api/telegram/default/webhook
@@ -68,3 +68,7 @@ The route lives in the `api` group, so it has no session or CSRF check. Telegram
 The checks run in that order. Telegram re-sends an update until it gets a `2xx`, so a failing or panicking handler still answers `200`. The error is logged at error level with the bot name and `update_id`, and passed to `laravel::report`, so nothing is dropped silently.
 
 In tests, with `Telegram::fake()`, a failing handler answers `500` with the error text as the body, so the test fails with the reason. Send the header `X-Telegram-Laravel-Allow-Errors: 1` to get the production `200` instead, or call `allow_errors()` on a simulated update. See [testing](testing.md).
+
+## Slow handlers
+
+Laravel Rust gives each request 30 seconds by default and answers `503 Service Unavailable` after that. Telegram treats a `503` like any other failure and sends the update again, so a slow handler can run twice. Keep handlers short: reply quickly and hand slow work to a queued job, as `docs/queues.md` in the `laravel-rust` crate describes. Queued update handling built into this package comes in a later milestone.

@@ -25,6 +25,32 @@ Each bot reads its settings from variables built from its name:
 
 Empty values count as missing. Tokens never appear in `Debug` output or logs.
 
+To set a bot's settings in code instead, change the `TelegramConfig` section in `with_config`, which runs after the provider has read the environment, the same way `src/config/database.rs` adjusts database connections:
+
+```rust
+use laravel::Application;
+use laravel::foundation::ApplicationBuilder;
+use telegram_laravel::{TelegramConfig, TelegramServiceProvider};
+
+use crate::routes;
+
+pub fn configure() -> ApplicationBuilder {
+    Application::configure()
+        .with_providers(|providers| {
+            providers.add(TelegramServiceProvider::new().bot("admin", routes::admin_bot::routes));
+        })
+        .with_config(|config, _env| {
+            let telegram = config.section_mut::<TelegramConfig>();
+
+            if let Some(admin) = telegram.bots.iter_mut().find(|bot| bot.name == "admin") {
+                admin.username = Some("acme_admin_bot".to_owned());
+            }
+        })
+}
+```
+
+Each `BotConfig` has public `name`, `token`, `webhook_secret` and `username` fields. Write the username without the leading `@`: only the environment variable has it removed for you. Don't rename a bot: its routes and webhook URL stay under the name it was registered with.
+
 ## The `default` bot
 
 Everything that implicitly means "the default bot" refers to the bot named `default`, including the unprefixed `TELEGRAM_*` variables. A `default` bot is not required, and a single registered bot is never silently treated as the default. If you only register `admin`, the unprefixed variables are ignored.

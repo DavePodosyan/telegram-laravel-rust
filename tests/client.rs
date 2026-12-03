@@ -248,3 +248,18 @@ async fn direct_calls_show_frankensteins_display(app: Application) {
     assert_eq!(error.to_string(), expected);
     assert_eq!(laravel::Error::from(error).to_string(), expected);
 }
+
+#[laravel::test(app = default_bot)]
+async fn uploads_are_recorded_with_their_path(app: Application) {
+    use telegram_laravel::api::methods::SendPhotoParams;
+
+    let telegram = app.swap(Telegram::fake());
+    let params = SendPhotoParams::builder()
+        .chat_id(42)
+        .photo(std::path::PathBuf::from("/no/such/dir/cat.jpg"))
+        .build();
+
+    telegram.send_photo(&params).await.unwrap();
+
+    telegram.assert_sent("sendPhoto", |p| p["photo"] == json!({"path": "/no/such/dir/cat.jpg"}));
+}

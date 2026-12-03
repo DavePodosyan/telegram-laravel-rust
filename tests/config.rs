@@ -3,7 +3,7 @@ mod common;
 use common::configure;
 use laravel::testing::prelude::*;
 
-use telegram_laravel::{Bot, TelegramConfig, TelegramServiceProvider};
+use telegram_laravel::{Bot, Telegram, TelegramConfig, TelegramServiceProvider};
 
 fn noop(_: &mut Bot) {}
 
@@ -128,4 +128,33 @@ async fn a_lone_at_sign_is_not_a_username() {
     let bot = app.config().section::<TelegramConfig>().bot("default").unwrap();
 
     assert_eq!(bot.username(), None);
+}
+
+fn overridden() -> Application {
+    configure(TelegramServiceProvider::new().bot("admin", noop))
+        .with_env("TELEGRAM_ADMIN_USERNAME", "from_env_bot")
+        .with_config(|config, _env| {
+            let telegram = config.section_mut::<TelegramConfig>();
+
+            if let Some(admin) = telegram.bots.iter_mut().find(|bot| bot.name == "admin") {
+                admin.username = Some("acme_admin_bot".to_owned());
+                admin.webhook_secret = Some("from-code".to_owned());
+            }
+        })
+        .create()
+}
+
+#[laravel::test(app = overridden)]
+async fn with_config_overrides_a_bots_settings(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    assert_eq!(telegram.bot("admin").username().await.unwrap(), "acme_admin_bot");
+    assert_eq!(
+        app.config()
+            .section::<TelegramConfig>()
+            .bot("admin")
+            .unwrap()
+            .webhook_secret(),
+        Some("from-code")
+    );
 }

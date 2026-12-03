@@ -222,3 +222,23 @@ async fn a_bot_without_a_secret_gets_403(app: Application) {
 
     app.telegram().text("/start").await.assert_status(403);
 }
+
+#[laravel::test(app = app)]
+async fn group_commands_addressed_to_the_test_username_run(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram()
+        .update(json!({
+            "message": {
+                "message_id": 1,
+                "date": 1_700_000_000,
+                "chat": { "id": -100, "type": "supergroup", "title": "Team" },
+                "from": { "id": 7, "is_bot": false, "first_name": "Ada" },
+                "text": "/start@default_test_bot",
+                "entities": [{ "type": "bot_command", "offset": 0, "length": 23 }],
+            }
+        }))
+        .await;
+
+    telegram.assert_sent("sendMessage", |p| p["chat_id"] == -100 && p["text"] == "welcome");
+}

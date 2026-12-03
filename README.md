@@ -10,6 +10,9 @@ cargo add telegram-laravel
 
 ```rust
 // src/app.rs
+use telegram_laravel::TelegramServiceProvider;
+
+// inside Application::configure().with_providers(|providers| { ... })
 providers.add(TelegramServiceProvider::routes(routes::telegram::routes));
 ```
 
@@ -32,14 +35,16 @@ async fn start(ctx: Context) -> laravel::Result<()> {
 # .env
 TELEGRAM_TOKEN=<token from @BotFather>
 TELEGRAM_WEBHOOK_SECRET=<a long random string>
+# Optional: the bot's username, which saves a getMe call for /start@your_bot commands.
+TELEGRAM_USERNAME=<your_bot>
 ```
 
-Telegram delivers updates to `POST /api/telegram/{bot}/webhook` (`default` is the first bot's name). The `telegram:webhook:set` command and other console commands come in a later milestone, so register the webhook with one request for now:
+Telegram delivers updates to `POST /api/telegram/{bot}/webhook`, where `{bot}` is the name the bot was registered under: `default` for the bot registered with `routes(..)` or as `bot("default", ..)`. The `telegram:webhook:set` command and other console commands come in a later milestone, so register the webhook with one request for now. Export the token and secret into your shell first, for example with `set -a; source .env; set +a`, so neither is typed into the command or kept in shell history:
 
 ```shell
-curl "https://api.telegram.org/bot<token>/setWebhook" \
+curl "https://api.telegram.org/bot$TELEGRAM_TOKEN/setWebhook" \
   --data-urlencode "url=https://<your-domain>/api/telegram/default/webhook" \
-  --data-urlencode "secret_token=<the webhook secret>"
+  --data-urlencode "secret_token=$TELEGRAM_WEBHOOK_SECRET"
 ```
 
 The `demo/` application in this repository is a small working bot.

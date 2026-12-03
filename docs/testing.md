@@ -53,12 +53,14 @@ app.telegram()
             "date": 1_700_000_000,
             "chat": { "id": -100, "type": "supergroup", "title": "Team" },
             "from": { "id": 7, "is_bot": false, "first_name": "Ada" },
-            "text": "/start@my_bot",
-            "entities": [{ "type": "bot_command", "offset": 0, "length": 13 }],
+            "text": "/start@default_test_bot",
+            "entities": [{ "type": "bot_command", "offset": 0, "length": 23 }],
         }
     }))
     .await;
 ```
+
+Under the fake, a bot's username is `<bot>_test_bot`, such as `default_test_bot` or `admin_test_bot`, unless `TELEGRAM_USERNAME` (`TELEGRAM_<NAME>_USERNAME` for named bots) is set, so address group commands to that name. A command addressed to any other name is ignored, as in production. The test environment (`APP_ENV=testing`) also gives every bot a webhook secret when none is set, and simulated updates send it, so you don't need `TELEGRAM_WEBHOOK_SECRET` in `.env.testing`.
 
 ## Assertions
 
@@ -82,7 +84,9 @@ Calls made:
   default: sendMessage {"chat_id":1001,"text":"Welcome!"}
 ```
 
-When nothing was sent, the list reads `Calls made: none`. Upload contents are not recorded.
+When nothing was sent, the list reads `Calls made: none`.
+
+Upload contents are not recorded, and the fake never opens the file. A file sent from a path shows up in the params as its path, so a `send_photo` with `PathBuf::from("cat.jpg")` is checked with `p["photo"]["path"] == "cat.jpg"`. A file ID or URL is the plain string: `p["photo"] == "https://example.com/cat.jpg"`.
 
 Assertions panic with `Telegram assertions need the fake. Swap it in first: let telegram = app.swap(Telegram::fake());` when called on a `Telegram` that is not the fake.
 
