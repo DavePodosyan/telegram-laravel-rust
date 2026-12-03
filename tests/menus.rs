@@ -147,6 +147,7 @@ async fn logged(ctx: Context, next: Next) -> laravel::Result<()> {
 fn routes(bot: &mut Bot) {
     bot.command("settings", open::<Settings>);
     bot.command("unregistered", open::<Unregistered>);
+    bot.command("copycat", open::<Copycat>);
     bot.callback("", catch_all);
     bot.middleware(logged);
     bot.menu::<Settings>();
@@ -557,4 +558,14 @@ async fn undecodable_menu_data_expires(app: Application) {
     telegram.assert_sent("editMessageReplyMarkup", |p| p["message_id"] == 1 && empty_keyboard(p));
     assert!(Calls::all().await.is_empty());
     assert!(app.telegram().menu::<Settings>().await.is_none());
+}
+
+#[laravel::test(app = app)]
+#[should_panic(
+    expected = "The `settings` menu isn't registered on the `default` Telegram bot. Add `bot.menu::<menus::Copycat>()` to the bot's routes."
+)]
+async fn open_a_menu_sharing_a_registered_name_explains(app: Application) {
+    app.swap(Telegram::fake());
+
+    app.telegram().text("/copycat").await;
 }

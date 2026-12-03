@@ -1,3 +1,4 @@
+use std::any::TypeId;
 use std::marker::PhantomData;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -68,6 +69,7 @@ impl<M: Menu> Runtime for Typed<M> {
 /// One menu registered on a bot, with the middleware it was registered under.
 pub(crate) struct Registered {
     pub name: &'static str,
+    pub type_id: TypeId,
     pub prefix: &'static str,
     pub timeout: Duration,
     pub middleware: Vec<ErasedMiddleware>,
@@ -78,6 +80,7 @@ impl Registered {
     pub(crate) fn new<M: Menu>(middleware: Vec<ErasedMiddleware>) -> Self {
         Self {
             name: M::NAME,
+            type_id: TypeId::of::<M>(),
             prefix: <M::Action as CallbackData>::PREFIX,
             timeout: M::TIMEOUT,
             middleware,

@@ -4,7 +4,7 @@ pub(crate) mod dispatch;
 mod registry;
 pub(crate) mod store;
 
-use std::any::type_name;
+use std::any::{TypeId, type_name};
 use std::marker::PhantomData;
 use std::time::Duration;
 
@@ -160,7 +160,8 @@ pub(crate) async fn send<M: Menu>(ctx: &Context, menu: M) -> laravel::Result<()>
     if !routers
         .0
         .get(ctx.bot_name())
-        .is_some_and(|bot| bot.menu_named(M::NAME).is_some())
+        .and_then(|bot| bot.menu_named(M::NAME))
+        .is_some_and(|registered| registered.type_id == TypeId::of::<M>())
     {
         return Err(laravel::abort_with(
             500,
