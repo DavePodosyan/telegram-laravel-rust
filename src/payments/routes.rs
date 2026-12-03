@@ -174,11 +174,13 @@ async fn answer(ctx: &Context, query: &PreCheckoutQuery, reason: Option<String>)
 /// so a conversation it starts or ends is applied.
 async fn deliver(bot: &Bot, ctx: &Context, payment: Payment) -> Outcome {
     let Some(matched) = bot.find_payment(ctx) else {
-        tracing::warn!(
-            bot = ctx.bot_name(),
-            refunded = payment == Payment::Refunded,
-            "A Telegram payment reached no payment route"
-        );
+        // A refund is usually one the bot made itself, so a missing `refunded` route is normal; a
+        // payment nothing delivers is not.
+        if payment == Payment::Refunded {
+            tracing::debug!(bot = ctx.bot_name(), "A Telegram refund reached no refunded route");
+        } else {
+            tracing::warn!(bot = ctx.bot_name(), "A Telegram payment reached no paid route");
+        }
 
         return Outcome::Handled;
     };
