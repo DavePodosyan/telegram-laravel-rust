@@ -60,6 +60,12 @@ pub async fn remember_user(ctx: Context, next: Next) -> laravel::Result<()> {
 }
 ```
 
+A fallback with no condition also sees updates that aren't messages, such as the `my_chat_member` update Telegram sends when a user blocks the bot. Replying to that one fails with "Forbidden: bot was blocked by the user". Limit a fallback that replies to messages:
+
+```rust
+bot.fallback(commands::help).when(|ctx| ctx.message().is_some());
+```
+
 ## Order
 
 Routes are tried in the order they're registered, and the first match runs. Only one route runs per update. The fallback is always tried last, wherever you register it, so a specific route registered after it still wins. When nothing matches and there's no fallback, the update is ignored. A bot has at most one fallback: registering a second one panics.

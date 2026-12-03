@@ -63,7 +63,7 @@ async fn unknown_text_lists_the_commands(app: Application) {
 }
 
 #[laravel::test]
-async fn updates_without_a_sender_still_reach_the_fallback(app: Application) {
+async fn updates_that_are_not_messages_get_no_reply(app: Application) {
     let telegram = app.swap(Telegram::fake());
 
     app.telegram()
@@ -75,7 +75,17 @@ async fn updates_without_a_sender_still_reach_the_fallback(app: Application) {
         }}))
         .await;
 
-    telegram.assert_sent("sendMessage", |p| p["chat_id"] == -100);
+    app.telegram()
+        .update(json!({"my_chat_member": {
+            "chat": {"id": 1001, "type": "private", "first_name": "Test"},
+            "from": {"id": 1001, "is_bot": false, "first_name": "Test"},
+            "date": 1_700_000_000,
+            "old_chat_member": {"status": "member", "user": {"id": 42, "is_bot": true, "first_name": "Bot"}},
+            "new_chat_member": {"status": "kicked", "until_date": 0, "user": {"id": 42, "is_bot": true, "first_name": "Bot"}},
+        }}))
+        .await;
+
+    telegram.assert_nothing_sent();
 }
 
 #[laravel::test]
