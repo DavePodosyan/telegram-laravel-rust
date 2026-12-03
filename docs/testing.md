@@ -1,0 +1,139 @@
+# Testing
+
+Feature tests post a fake update to your bot's webhook, run your real routes and handlers, and assert on what the bot sent. Nothing reaches Telegram.
+
+```rust
+use telegram_laravel::testing::prelude::*;
+
+#[laravel::test]
+async fn start_welcomes_the_user(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/start").await;
+
+    telegram.assert_sent("sendMessage", |p| p["chat_id"] == 1001 && p["text"] == "Welcome!");
+}
+```
+
+`telegram_laravel::testing::prelude::*` brings in Laravel Rust's testing prelude, `json!`, `Telegram`, `SentCall` and the `app.telegram()` extension.
+
+## The fake
+
+`app.swap(Telegram::fake())` replaces the `Telegram` service with one that records every request instead of sending it, and returns it. Swap it in right after creating the application, before anything resolves `Telegram`. `Telegram::fake()` reads the registered bots from the application's configuration, so it only works inside a `#[laravel::test]`.
+
+The fake answers `true` for methods that return a boolean, such as `answerCallbackQuery` and `sendChatAction`, and returns a message with the next `message_id` for the send and edit methods. Internal calls the package makes for itself, such as the `getMe` behind `telegram.username()`, are not recorded.
+
+## Simulating updates
+
+`app.telegram()` starts a fake update. Finish it with `text`, `callback` or `update`, then `.await` it. The update goes through the real webhook route, with the bot's webhook secret, so middleware and routing run as in production. Awaiting returns the webhook's `TestResponse`.
+
+| Method | Effect |
+| --- | --- |
+| `text("/start")` | A text message. Text starting with `/` carries a `bot_command` entity. |
+| `callback("vote:yes")` | A button press with this callback data, on a message from the bot. |
+| `update(json!({ ... }))` | Sends this update as is. An `update_id` is added when it has none. |
+| `from(42)` | The sender's user id. Defaults to `1001`. |
+| `chat(-100)` | The chat id. Defaults to the sender's id. |
+| `bot("admin")` | Sends to this bot instead of `default`. It must be registered. |
+| `allow_errors()` | Returns the response even when the handler failed. |
+
+The sender is `{ id: 1001, first_name: "Test" }` unless you call `from`. The simulated chat is always a private chat, even when you pass a group id to `chat`. To test a group, supergroup or channel, send the whole update with `update`:
+
+```rust
+app.telegram()
+    .update(json!({
+        "message": {
+            "message_id": 1,
+            "date": 1_700_000_000,
+            "chat": { "id": -100, "type": "supergroup", "title": "Team" },
+            "from": { "id": 7, "is_bot": false, "first_name": "Ada" },
+            "text": "/start@my_bot",
+            "entities": [{ "type": "bot_command", "offset": 0, "length": 13 }],
+        }
+    }))
+    .await;
+```
+
+## Assertions
+
+| Assertion | Passes when |
+| --- | --- |
+| `assert_sent(method, check)` | At least one call to `method` has params the `check` accepts. |
+| `assert_sent_times(method, n)` | `method` was called exactly `n` times. |
+| `assert_not_sent(method)` | `method` was never called. |
+| `assert_nothing_sent()` | No call was made. |
+| `sent(method)` | Returns the `Vec<SentCall>` for `method`, each with `bot`, `method` and `params`. |
+
+The `check` receives the call's params as a `&serde_json::Value`, so compare with `p["chat_id"] == 42`. Methods are the Bot API names, in camel case: `sendMessage`, `answerCallbackQuery`.
+
+A failing assertion lists every call made, one per line, in order, with the bot name and the params as JSON:
+
+```text
+Expected the Telegram bot to send `sendMessage` matching the check, but it wasn't sent.
+
+Calls made:
+  default: sendChatAction {"action":"typing","chat_id":1001}
+  default: sendMessage {"chat_id":1001,"text":"Welcome!"}
+```
+
+When nothing was sent, the list reads `Calls made: none`. Upload contents are not recorded.
+
+Assertions panic with `Telegram assertions need the fake. Swap it in first: let telegram = app.swap(Telegram::fake());` when called on a `Telegram` that is not the fake.
+
+## Setting responses
+
+For methods the fake doesn't know, call `respond` with the `result` the Telegram API would return. Without it, the request fails with an error that says so:
+
+```rust
+#[laravel::test]
+async fn reports_the_member_count(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+    telegram.respond("getChatMemberCount", json!(3));
+
+    app.telegram().text("/members").await;
+
+    telegram.assert_sent("sendMessage", |p| p["text"] == "3 members");
+}
+```
+
+The response must deserialize into the type the method returns, so methods that return an object, such as `getChat`, need the full JSON object. Scalar methods like `getChatMemberCount` are the easiest to fake. `respond` replaces any earlier response for that method, and applies to every bot.
+
+## Handler errors fail the test
+
+A failing handler answers `200` in production so Telegram doesn't re-send the update. In a test it would hide the bug, so awaiting a simulated update panics when a handler returned an error or panicked, with the cause and the update:
+
+```text
+The Telegram handler failed: boom
+
+Update: {
+  "message": { ... }
+}
+```
+
+To assert on the failure instead, call `allow_errors()`. The update then gets the production response:
+
+```rust
+app.telegram().text("/boom").allow_errors().await.assert_ok();
+```
+
+Other failures, such as a rejected secret or a malformed update, are returned as the response without panicking, so you can assert their status.
+
+## Several bots
+
+`Telegram` assertions see the calls of every bot. To assert on one bot, call the same methods on its client. They see only that bot's calls, and a failure names the bot:
+
+```rust
+#[laravel::test]
+async fn admin_commands_reach_the_admin_bot(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().bot("admin").text("/stats").await;
+
+    telegram.bot("admin").assert_sent("sendMessage", |p| p["text"] == "All good");
+    telegram.bot("default").assert_nothing_sent();
+}
+```
+
+`telegram.bot(name)` fails when used if no bot has that name, so register the bot in the test application. See [multiple bots](multiple-bots.md).
+
+See also [sending](sending.md), [routing](routing.md) and [installation](installation.md) for the webhook the simulated updates use.

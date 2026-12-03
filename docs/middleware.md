@@ -74,3 +74,5 @@ No `app::models::User` was set on this Telegram context. Set it in a middleware 
 ## Registering middleware
 
 `bot.middleware(m)` applies to every route registered after it, and `bot.middleware(m).group(|bot| ...)` applies only to the routes inside the group. See [routing](routing.md).
+
+See [testing](testing.md) to run middleware through simulated updates.

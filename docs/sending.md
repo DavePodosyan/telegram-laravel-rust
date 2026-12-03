@@ -51,8 +51,7 @@ Tokens never appear in errors, logs or `Debug` output.
 Swap in the fake after creating the application, then send as usual:
 
 ```rust
-use serde_json::json;
-use telegram_laravel::Telegram;
+use telegram_laravel::testing::prelude::*;
 
 #[laravel::test]
 async fn announces_deploys(app: Application) {
@@ -61,8 +60,8 @@ async fn announces_deploys(app: Application) {
 
     // ...run the code under test...
 
-    assert_eq!(telegram.sent("sendMessage").len(), 1);
+    telegram.assert_sent("sendMessage", |p| p["chat_id"] == 42);
 }
 ```
 
-The fake records every request, answers `true` for methods that return a boolean, and returns a message with the next `message_id` for the send and edit methods. For any other method, call `respond` with the `result` you want first; otherwise the request fails and the error says so.
+The fake records every request, answers `true` for methods that return a boolean, and returns a message with the next `message_id` for the send and edit methods. For any other method, call `respond` with the `result` you want first; otherwise the request fails and the error says so. `respond`, `sent` and the assertions panic when called on a `Telegram` that is not the fake. See [testing](testing.md) for the assertions and for simulating incoming updates.

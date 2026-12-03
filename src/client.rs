@@ -95,7 +95,6 @@ pub struct Client {
     transport: Arc<dyn Transport>,
     username: Arc<OnceCell<String>>,
     configured_username: Option<String>,
-    #[expect(dead_code, reason = "the fake assertions read it in a later task")]
     pub(crate) fake: Option<Arc<FakeState>>,
 }
 

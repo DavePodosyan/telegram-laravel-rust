@@ -175,8 +175,81 @@ impl FakeState {
         *id
     }
 
-    pub(crate) fn sent(&self) -> Vec<SentCall> {
-        self.sent.lock().unwrap().clone()
+    /// The recorded calls to `method`, for one bot or all of them.
+    fn calls(&self, bot: Option<&str>, method: &str) -> Vec<SentCall> {
+        self.sent
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|call| call.method == method && bot.is_none_or(|bot| call.bot == bot))
+            .cloned()
+            .collect()
+    }
+
+    fn assert_sent(&self, bot: Option<&str>, method: &str, matches: impl Fn(&Value) -> bool) {
+        if !self.calls(bot, method).iter().any(|call| matches(&call.params)) {
+            self.fail(
+                bot,
+                format!("to send `{method}` matching the check, but it wasn't sent."),
+            );
+        }
+    }
+
+    fn assert_sent_times(&self, bot: Option<&str>, method: &str, times: usize) {
+        let actual = self.calls(bot, method).len();
+
+        if actual != times {
+            self.fail(
+                bot,
+                format!("to send `{method}` {times} time(s), but it was sent {actual} time(s)."),
+            );
+        }
+    }
+
+    fn assert_not_sent(&self, bot: Option<&str>, method: &str) {
+        let actual = self.calls(bot, method).len();
+
+        if actual > 0 {
+            self.fail(
+                bot,
+                format!("not to send `{method}`, but it was sent {actual} time(s)."),
+            );
+        }
+    }
+
+    fn assert_nothing_sent(&self, bot: Option<&str>) {
+        let actual = self.in_scope(bot).len();
+
+        if actual > 0 {
+            self.fail(bot, format!("to send nothing, but it made {actual} call(s)."));
+        }
+    }
+
+    fn in_scope(&self, bot: Option<&str>) -> Vec<SentCall> {
+        let sent = self.sent.lock().unwrap();
+
+        sent.iter()
+            .filter(|call| bot.is_none_or(|bot| call.bot == bot))
+            .cloned()
+            .collect()
+    }
+
+    fn fail(&self, bot: Option<&str>, expectation: String) -> ! {
+        let who = bot.map_or("the Telegram bot".to_owned(), |bot| format!("the `{bot}` bot"));
+        let calls = self.in_scope(bot);
+
+        let listing = if calls.is_empty() {
+            "Calls made: none".to_owned()
+        } else {
+            let lines: Vec<_> = calls
+                .iter()
+                .map(|call| format!("  {}: {} {}", call.bot, call.method, call.params))
+                .collect();
+
+            format!("Calls made:\n{}", lines.join("\n"))
+        };
+
+        panic!("Expected {who} {expectation}\n\n{listing}");
     }
 
     fn result(&self, bot: &str, call: &Call) -> Result<Value, frankenstein::Error> {
@@ -296,18 +369,117 @@ impl Telegram {
     }
 
     /// Sets the `result` the fake returns for `method`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when this isn't the fake.
     pub fn respond(&self, method: &str, result: Value) {
-        if let Some(state) = &self.fake {
-            state.responses.lock().unwrap().insert(method.to_owned(), result);
-        }
+        let state = require_fake(&self.fake, "Telegram::respond() needs");
+
+        state.responses.lock().unwrap().insert(method.to_owned(), result);
     }
 
     /// The requests sent to `method` through any bot.
+    ///
+    /// # Panics
+    ///
+    /// Panics when this isn't the fake.
     pub fn sent(&self, method: &str) -> Vec<SentCall> {
-        let Some(state) = &self.fake else {
-            return Vec::new();
-        };
-
-        state.sent().into_iter().filter(|call| call.method == method).collect()
+        require_fake(&self.fake, "Telegram assertions need").calls(None, method)
     }
+
+    /// Asserts that some bot sent `method` with params the check accepts.
+    ///
+    /// The check receives the request's params, e.g. `|p| p["chat_id"] == 42 && p["text"] == "Hi"`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when no such request was sent, listing every call made. Also panics when this isn't the fake.
+    pub fn assert_sent(&self, method: &str, matches: impl Fn(&Value) -> bool) {
+        require_fake(&self.fake, "Telegram assertions need").assert_sent(None, method, matches);
+    }
+
+    /// Asserts that bots sent `method` exactly `times` times.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the count differs. Also panics when this isn't the fake.
+    pub fn assert_sent_times(&self, method: &str, times: usize) {
+        require_fake(&self.fake, "Telegram assertions need").assert_sent_times(None, method, times);
+    }
+
+    /// Asserts that no bot sent `method`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when it was sent. Also panics when this isn't the fake.
+    pub fn assert_not_sent(&self, method: &str) {
+        require_fake(&self.fake, "Telegram assertions need").assert_not_sent(None, method);
+    }
+
+    /// Asserts that no bot sent anything.
+    ///
+    /// # Panics
+    ///
+    /// Panics when a request was sent. Also panics when this isn't the fake.
+    pub fn assert_nothing_sent(&self) {
+        require_fake(&self.fake, "Telegram assertions need").assert_nothing_sent(None);
+    }
+}
+
+impl Client {
+    /// The requests sent to `method` through this bot.
+    ///
+    /// # Panics
+    ///
+    /// Panics when this isn't the fake.
+    pub fn sent(&self, method: &str) -> Vec<SentCall> {
+        self.fake_state().calls(Some(self.bot_name()), method)
+    }
+
+    /// Asserts that this bot sent `method` with params the check accepts.
+    ///
+    /// # Panics
+    ///
+    /// Panics when it didn't, listing this bot's calls. Also panics when this isn't the fake.
+    pub fn assert_sent(&self, method: &str, matches: impl Fn(&Value) -> bool) {
+        self.fake_state().assert_sent(Some(self.bot_name()), method, matches);
+    }
+
+    /// Asserts that this bot sent `method` exactly `times` times.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the count differs. Also panics when this isn't the fake.
+    pub fn assert_sent_times(&self, method: &str, times: usize) {
+        self.fake_state()
+            .assert_sent_times(Some(self.bot_name()), method, times);
+    }
+
+    /// Asserts that this bot didn't send `method`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when it did. Also panics when this isn't the fake.
+    pub fn assert_not_sent(&self, method: &str) {
+        self.fake_state().assert_not_sent(Some(self.bot_name()), method);
+    }
+
+    /// Asserts that this bot sent nothing.
+    ///
+    /// # Panics
+    ///
+    /// Panics when it sent a request. Also panics when this isn't the fake.
+    pub fn assert_nothing_sent(&self) {
+        self.fake_state().assert_nothing_sent(Some(self.bot_name()));
+    }
+
+    fn fake_state(&self) -> &FakeState {
+        require_fake(&self.fake, "Telegram assertions need")
+    }
+}
+
+fn require_fake<'a>(fake: &'a Option<Arc<FakeState>>, subject: &str) -> &'a FakeState {
+    fake.as_deref()
+        .unwrap_or_else(|| panic!("{subject} the fake. Swap it in first: let telegram = app.swap(Telegram::fake());"))
 }

@@ -92,3 +92,5 @@ Groups nest, and middleware runs outermost first, as [middleware](middleware.md)
 ## Commands addressed to a bot
 
 In a group chat, Telegram sends `/start@this_bot` when a user picks a command from the menu. The webhook compares the name after `@` with the bot's username, which is `TELEGRAM_USERNAME` when set, and otherwise one `getMe` call that is remembered. Only addressed commands need the username, so bots whose users never see `@` don't make the call. Without a known username, an addressed command matches no `command` route. Setting `TELEGRAM_USERNAME` avoids the extra request. See [sending](sending.md) for `telegram.username()`.
+
+See [testing](testing.md) to simulate updates and assert on what your routes send.

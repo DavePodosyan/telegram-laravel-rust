@@ -124,3 +124,5 @@ use telegram_laravel::api::methods::SendPhotoParams;
 let params = SendPhotoParams::builder().chat_id(ctx.chat_id()?).photo(url).build();
 ctx.api().send_photo(&params).await?;
 ```
+
+Test handlers by simulating updates against your routes: see [testing](testing.md).
