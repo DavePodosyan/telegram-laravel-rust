@@ -178,3 +178,16 @@ async fn tokens_stay_out_of_debug_output(app: Application) {
 fn the_fake_needs_the_test_application() {
     Telegram::fake();
 }
+
+fn support_bot() -> Application {
+    build(TelegramServiceProvider::new().bot("support", noop), &[])
+}
+
+#[laravel::test(app = support_bot)]
+async fn missing_default_bot_hint_names_a_registered_bot(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    let error = telegram.send_message(&message("hi")).await.unwrap_err().to_string();
+
+    assert!(error.contains("telegram.bot(\\\"support\\\")"), "{error}");
+}

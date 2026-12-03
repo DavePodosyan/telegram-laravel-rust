@@ -32,9 +32,13 @@ telegram.bot("admin").send_message(&params).await?;
 
 Requests return frankenstein's `Error`. The package adds these messages:
 
-- `Set TELEGRAM_TOKEN to use the `default` Telegram bot.` The bot is registered but has no token. Named bots read `TELEGRAM_<NAME>_TOKEN`.
-- `No Telegram bot named `x` is registered. Registered bots: default, admin.` Check the name you passed to `bot`.
-- `No Telegram bot named `default` is registered. Register one, or name the bot: telegram.bot("admin").` Only named bots are registered, so call `bot`.
+```text
+Set TELEGRAM_TOKEN to use the `default` Telegram bot.
+No Telegram bot named `x` is registered. Registered bots: default, admin.
+No Telegram bot named `default` is registered. Register one, or name the bot: telegram.bot("admin").
+```
+
+In order: the bot is registered but has no token (named bots read `TELEGRAM_<NAME>_TOKEN`); the name passed to `bot` is not registered; only named bots are registered, so call `bot` (the hint names the first registered bot).
 
 Tokens never appear in errors, logs or `Debug` output.
 
@@ -53,7 +57,7 @@ use telegram_laravel::Telegram;
 #[laravel::test]
 async fn announces_deploys(app: Application) {
     let telegram = app.swap(Telegram::fake());
-    telegram.respond("getChat", json!({ "id": 5, "type": "private" }));
+    telegram.respond("getChatMemberCount", json!(3));
 
     // ...run the code under test...
 

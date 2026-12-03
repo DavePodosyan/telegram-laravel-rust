@@ -43,9 +43,13 @@ impl Telegram {
         let names: Vec<_> = config.bots.iter().map(|bot| bot.name.clone()).collect();
 
         let default = clients.get("default").cloned().unwrap_or_else(|| {
+            let example = names.first().map_or("admin", String::as_str);
+
             unavailable(
                 "default",
-                "No Telegram bot named `default` is registered. Register one, or name the bot: telegram.bot(\"admin\").",
+                &format!(
+                    "No Telegram bot named `default` is registered. Register one, or name the bot: telegram.bot(\"{example}\")."
+                ),
                 &fake,
             )
         });
