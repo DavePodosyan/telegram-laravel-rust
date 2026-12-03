@@ -1,7 +1,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use std::panic::AssertUnwindSafe;
+
 use frankenstein::updates::Update;
+use futures_util::FutureExt;
 use laravel::prelude::{Inject, IntoResponse, Params, Request, Response, StatusCode};
 use serde_json::Value;
 
@@ -71,7 +74,7 @@ pub async fn webhook(
 
     let ctx = ctx.with_match(matched.command_args, matched.callback_data);
 
-    match run_chain(&matched.middleware, matched.handler, ctx).await {
+    match run_guarded(&matched.middleware, matched.handler, ctx).await {
         Ok(()) => ok(),
         Err(error) if telegram.is_fake() && request.header(ALLOW_ERRORS_HEADER) != Some("1") => {
             Ok(IntoResponse::into_response((
@@ -85,6 +88,32 @@ pub async fn webhook(
             laravel::report(error);
 
             ok()
+        }
+    }
+}
+
+/// Runs the chain, turning a panic into an error so it gets the same `200` as any failed handler.
+async fn run_guarded(
+    middleware: &[crate::handler::ErasedMiddleware],
+    handler: crate::handler::ErasedHandler,
+    ctx: Context,
+) -> laravel::Result<()> {
+    match AssertUnwindSafe(run_chain(middleware, handler, ctx))
+        .catch_unwind()
+        .await
+    {
+        Ok(result) => result,
+        Err(payload) => {
+            let message = payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("unknown panic");
+
+            Err(laravel::abort_with(
+                500,
+                format!("Telegram handler panicked: {message}"),
+            ))
         }
     }
 }

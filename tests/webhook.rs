@@ -34,7 +34,12 @@ async fn failing(_: Context) -> laravel::Result<()> {
     Err(laravel::abort_with(500, "the handler broke"))
 }
 
+async fn panicking(_: Context) -> laravel::Result<()> {
+    panic!("boom");
+}
+
 fn default_routes(bot: &mut Bot) {
+    bot.command("panic", panicking);
     bot.command("start", start);
     bot.command("fail", failing);
     bot.command("ping", ping);
@@ -201,4 +206,20 @@ async fn addressed_command_with_failing_get_me_is_ignored(app: Application) {
 
     post(&app, "default", text("/ping")).await.assert_status(200);
     assert_eq!(PINGS.load(Ordering::SeqCst), before + 1);
+}
+
+#[laravel::test(app = app)]
+async fn production_handler_panics_return_200(app: Application) {
+    post(&app, "default", text("/panic")).await.assert_status(200);
+}
+
+#[laravel::test(app = app)]
+async fn handler_panics_return_500_with_the_message_under_the_fake(app: Application) {
+    app.swap(Telegram::fake());
+
+    let response = post(&app, "default", text("/panic")).await;
+
+    response.assert_status(500);
+    response.assert_header("x-telegram-laravel-error", "1");
+    response.assert_see("Telegram handler panicked: boom");
 }

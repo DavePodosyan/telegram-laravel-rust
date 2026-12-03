@@ -59,8 +59,8 @@ The route lives in the `api` group, so it has no session or CSRF check. Telegram
 | `404` | No bot has that name. |
 | `403` | The secret header is missing or wrong, or the bot has no secret. |
 | `400` | The body isn't a JSON object with an integer `update_id`. |
-| `200` | Everything else: handled, unmatched, an update kind this version doesn't know, and handler errors. |
+| `200` | Everything else: handled, unmatched, an update kind this version doesn't know, and handler errors, including panics. |
 
-The checks run in that order. Telegram re-sends an update until it gets a `2xx`, so a failing handler still answers `200`. The error is logged at error level with the bot name and `update_id`, and passed to `laravel::report`, so nothing is dropped silently.
+The checks run in that order. Telegram re-sends an update until it gets a `2xx`, so a failing or panicking handler still answers `200`. The error is logged at error level with the bot name and `update_id`, and passed to `laravel::report`, so nothing is dropped silently.
 
 In tests, with `Telegram::fake()`, a failing handler answers `500` with the error text as the body, so the test fails with the reason. Send the header `X-Telegram-Laravel-Allow-Errors: 1` to get the production `200` instead.

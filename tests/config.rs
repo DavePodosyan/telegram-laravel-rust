@@ -120,3 +120,12 @@ async fn username_may_be_written_with_a_leading_at_sign() {
 
     assert_eq!(bot.username(), Some("my_bot"));
 }
+
+#[laravel::test]
+async fn a_lone_at_sign_is_not_a_username() {
+    let app = booted(TelegramServiceProvider::routes(noop), &[("TELEGRAM_USERNAME", "@")]).await;
+
+    let bot = app.config().section::<TelegramConfig>().bot("default").unwrap();
+
+    assert_eq!(bot.username(), None);
+}

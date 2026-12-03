@@ -4338,6 +4338,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "frankenstein",
+ "futures-util",
  "laravel-rust",
  "serde",
  "serde_json",

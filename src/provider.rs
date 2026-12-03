@@ -55,7 +55,9 @@ impl ServiceProvider for TelegramServiceProvider {
                     token: read("TOKEN"),
                     webhook_secret: read("WEBHOOK_SECRET")
                         .or_else(|| testing.then(|| TESTING_WEBHOOK_SECRET.to_owned())),
-                    username: read("USERNAME").map(|username| username.trim_start_matches('@').to_owned()),
+                    username: read("USERNAME")
+                        .map(|username| username.strip_prefix('@').unwrap_or(&username).to_owned())
+                        .filter(|username| !username.is_empty()),
                 }
             })
             .collect();
