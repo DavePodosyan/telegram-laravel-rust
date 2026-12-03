@@ -3,12 +3,18 @@ use frankenstein::types::Message;
 /// What kind of media a [`FileRef`] came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileKind {
+    /// A photo; the file is its largest size.
     Photo,
+    /// A file sent as a document.
     Document,
     Video,
+    /// A music file.
     Audio,
+    /// A voice note.
     Voice,
+    /// A round video message.
     VideoNote,
+    /// A GIF or silent looping video.
     Animation,
     Sticker,
 }
@@ -16,86 +22,37 @@ pub enum FileKind {
 /// A file attached to a message, ready for [`Context::download`](crate::Context::download).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileRef {
+    /// Identifies the file for this bot. Pass it to `download`.
     pub id: String,
+    /// Identifies the file across bots and time, so it suits deduplication and file names.
+    /// It can't be used to download the file.
     pub unique_id: String,
+    /// The file's size in bytes, when Telegram says.
     pub size: Option<u64>,
     pub kind: FileKind,
 }
 
 impl FileRef {
-    fn new(kind: FileKind, id: &str, unique_id: &str, size: Option<u64>) -> Self {
-        Self {
-            id: id.to_owned(),
-            unique_id: unique_id.to_owned(),
-            size,
-            kind,
-        }
-    }
-
     /// The file `message` carries; a photo's largest size.
     pub(crate) fn of(message: &Message) -> Option<Self> {
-        let photo = message.photo.as_ref().and_then(|sizes| sizes.last());
-
-        if let Some(photo) = photo {
-            return Some(Self::new(
-                FileKind::Photo,
-                &photo.file_id,
-                &photo.file_unique_id,
-                photo.file_size,
-            ));
-        }
-        if let Some(file) = &message.document {
-            return Some(Self::new(
-                FileKind::Document,
-                &file.file_id,
-                &file.file_unique_id,
-                file.file_size,
-            ));
-        }
-        if let Some(file) = &message.video {
-            return Some(Self::new(
-                FileKind::Video,
-                &file.file_id,
-                &file.file_unique_id,
-                file.file_size,
-            ));
-        }
-        if let Some(file) = &message.audio {
-            return Some(Self::new(
-                FileKind::Audio,
-                &file.file_id,
-                &file.file_unique_id,
-                file.file_size,
-            ));
-        }
-        if let Some(file) = &message.voice {
-            return Some(Self::new(
-                FileKind::Voice,
-                &file.file_id,
-                &file.file_unique_id,
-                file.file_size,
-            ));
-        }
-        if let Some(file) = &message.video_note {
-            return Some(Self::new(
-                FileKind::VideoNote,
-                &file.file_id,
-                &file.file_unique_id,
-                file.file_size,
-            ));
-        }
-        if let Some(file) = &message.animation {
-            return Some(Self::new(
-                FileKind::Animation,
-                &file.file_id,
-                &file.file_unique_id,
-                file.file_size,
-            ));
+        macro_rules! file {
+            ($kind:ident, $media:expr) => {
+                $media.map(|media| FileRef {
+                    id: media.file_id.clone(),
+                    unique_id: media.file_unique_id.clone(),
+                    size: media.file_size,
+                    kind: FileKind::$kind,
+                })
+            };
         }
 
-        message
-            .sticker
-            .as_ref()
-            .map(|file| Self::new(FileKind::Sticker, &file.file_id, &file.file_unique_id, file.file_size))
+        file!(Photo, message.photo.as_ref().and_then(|sizes| sizes.last()))
+            .or_else(|| file!(Document, message.document.as_deref()))
+            .or_else(|| file!(Video, message.video.as_deref()))
+            .or_else(|| file!(Audio, message.audio.as_deref()))
+            .or_else(|| file!(Voice, message.voice.as_deref()))
+            .or_else(|| file!(VideoNote, message.video_note.as_deref()))
+            .or_else(|| file!(Animation, message.animation.as_deref()))
+            .or_else(|| file!(Sticker, message.sticker.as_deref()))
     }
 }

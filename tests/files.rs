@@ -109,3 +109,28 @@ async fn too_big_fails_before_fetching(app: Application) {
         "{error}"
     );
 }
+
+#[laravel::test(app = app)]
+async fn file_reads_every_other_kind(app: Application) {
+    let media = json!({"file_id": "f", "file_unique_id": "u", "file_size": 9, "width": 1, "height": 1,
+        "duration": 1, "length": 1, "performer": "p", "type": "regular", "is_animated": false, "is_video": false});
+    let cases = [
+        ("video", FileKind::Video),
+        ("audio", FileKind::Audio),
+        ("voice", FileKind::Voice),
+        ("video_note", FileKind::VideoNote),
+        ("animation", FileKind::Animation),
+        ("sticker", FileKind::Sticker),
+    ];
+
+    for (field, kind) in cases {
+        let (ctx, _) = context(&app, json!({ field: media }));
+
+        let file = ctx.file().unwrap_or_else(|| panic!("no file for {field}"));
+
+        assert_eq!(
+            (file.id.as_str(), file.unique_id.as_str(), file.size, file.kind),
+            ("f", "u", Some(9), kind)
+        );
+    }
+}
