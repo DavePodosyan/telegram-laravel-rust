@@ -92,6 +92,8 @@ Tokens never appear in errors, logs or `Debug` output.
 A job that sends to one subscriber marks them inactive once Telegram says the chat can't be reached, and goes back on the queue when the flood limit refuses it:
 
 ```rust
+use std::time::Duration;
+
 use laravel::model::update;
 use laravel::prelude::*;
 use laravel::queue::{Attempt, Queueable, job};
@@ -123,7 +125,7 @@ impl SendAnnouncement {
                 update!(subscriber { active: false }).await?;
             }
             Err(error) if error.is_rate_limited() => {
-                attempt.release(error.retry_after().unwrap_or(5.seconds()));
+                attempt.release(error.retry_after().unwrap_or(Duration::from_secs(5)));
             }
             Err(error) => return Err(ApiError::from(error).into()),
         }
