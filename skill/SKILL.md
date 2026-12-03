@@ -1,6 +1,6 @@
 ---
 name: telegram-laravel
-description: Builds Telegram bots with the telegram-laravel package: routes, handlers, Context, conversations, menus and buttons, payments, files, sending, and testing with Telegram::fake. Use when adding or changing anything under the bot's routes or Telegram features.
+description: "Builds Telegram bots with the telegram-laravel package: routes, handlers, Context, conversations, menus and buttons, payments, files, sending, and testing with Telegram::fake. Use when adding or changing anything under the bot's routes or Telegram features."
 ---
 
 # Building Telegram Bots with telegram-laravel
@@ -71,11 +71,11 @@ pub async fn start(ctx: Context) -> laravel::Result<()> {
 
 Keep handlers short: reply, then hand slow work to a queued job. A webhook request has 30 seconds, and Telegram resends an update that fails.
 
-**Buttons.** Put a typed value on a button instead of a hand-built string. Implement `CallbackData` (a short `PREFIX`, no `:`), build buttons with `Button::data`, route taps with `bot.callback_data::<T, _>(handler)`, and read the value with `ctx.data::<T>()?`. Edit the tapped message with `ctx.edit(text)`. Never change a `PREFIX`, rename a variant or reorder fields: old buttons stay in chats (`buttons.md`, "Changing a type").
+**Buttons.** Put a typed value on a button instead of a hand-built string. Implement `CallbackData` with a short `CallbackData::PREFIX` (no `:`), build buttons with `Button::data`, route taps with `bot.callback_data::<T, _>(handler)`, and read the value with `ctx.data::<T>()?`. Edit the tapped message with `ctx.edit(text)`. Never change a `PREFIX`, rename a variant or reorder fields: old buttons stay in chats (`buttons.md`, "Changing a type").
 
-**Menus.** For a message whose text and buttons change in place (settings, pickers), implement `Menu` with `render` and `tap`, register it with `bot.menu::<M>()`, and open it with the ready-made `open::<M>` handler or `ctx.open(value)`. Its state is saved in the cache, so derive `Serialize` and `Deserialize`.
+**Menus.** For a message whose text and buttons change in place (settings, pickers), implement `Menu::render` and `Menu::tap`, register it with `bot.menu::<M>()`, and open it with the ready-made `open::<M>` handler or `ctx.open(value)`. Its state is saved in the cache, so derive `Serialize` and `Deserialize`.
 
-**Conversations.** For "ask, wait for the answer, ask again", implement `Conversation` with `start` and `handle`, each returning a `Flow` (`Wait`, `End`, `Pass`). Register it with `bot.conversation::<C>()`, and begin it with the ready-made `start::<C>` handler or `ctx.start(value)`. Keep the step in a field, usually an enum. Commands and button routes interrupt a conversation unless it sets `CAPTURES_EVERYTHING`.
+**Conversations.** For "ask, wait for the answer, ask again", implement `Conversation::start` and `Conversation::handle`, each returning `Flow::Wait`, `Flow::End` or `Flow::Pass`. Register it with `bot.conversation::<C>()`, and begin it with the ready-made `start::<C>` handler or `ctx.start(value)`. Keep the step in a field, usually an enum. Commands and button routes interrupt a conversation unless it sets `Conversation::CAPTURES_EVERYTHING`.
 
 **Sending outside a handler.** Ask for the `Telegram` service with `Inject<Telegram>`. It dereferences to the `default` bot's client; `telegram.bot("admin")` picks another. Import `telegram_laravel::api::AsyncTelegramApi` to call Bot API methods.
 
@@ -89,7 +89,7 @@ match ctx.reply("Your order shipped").await {
 }
 ```
 
-**Payments.** Only Telegram Stars. Implement `Payload` for what is sold, send it with `ctx.invoice(title, description, &payload, stars)`, check it with `bot.pre_checkout::<T, _>(check)` (return `Err(decline("Sold out"))` to refuse), and deliver it with `bot.paid::<T, _>(deliver)`. Grant only in the `paid` route, keyed on `ctx.payment()?.telegram_payment_charge_id` so a resent update can't grant twice. Register `/paysupport`.
+**Payments.** Only Telegram Stars. Implement `Payload` for what is sold (with its own `Payload::PREFIX`), send it with `ctx.invoice(title, description, &payload, stars)`, check it with `bot.pre_checkout::<T, _>(check)` (return `Err(decline("Sold out"))` to refuse), and deliver it with `bot.paid::<T, _>(deliver)`. Grant only in the `paid` route, keyed on `ctx.payment()?.telegram_payment_charge_id` so a resent update can't grant twice. Register `/paysupport`.
 
 **Files.** `ctx.file()` finds the file in a message (the largest photo size), and `ctx.download(&file.id)` fetches its bytes, up to Telegram's 20 MB. Store them with the framework's storage.
 

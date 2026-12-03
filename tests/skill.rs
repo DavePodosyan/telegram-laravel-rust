@@ -1,9 +1,10 @@
 use std::path::Path;
 use std::process::Command;
 
+use telegram_laravel::api::AsyncTelegramApi;
+use telegram_laravel::prelude::*;
 use telegram_laravel::testing::__skill_files;
 use telegram_laravel::testing::prelude::*;
-use telegram_laravel::{Bot, CallbackData, Context, Conversation, Menu, Payload, TelegramError};
 
 fn skill_file(path: &str) -> &'static str {
     __skill_files()
@@ -26,80 +27,188 @@ fn skill_files_are_embedded() {
     assert!(skill_file("scripts/docs-path.sh").starts_with("#!/usr/bin/env sh\n"));
 }
 
+#[test]
+fn skill_frontmatter_is_valid_yaml() {
+    let frontmatter = skill_md()
+        .strip_prefix("---\n")
+        .and_then(|rest| rest.split_once("\n---\n"))
+        .map(|(frontmatter, _)| frontmatter)
+        .expect("SKILL.md starts with a frontmatter block");
+
+    for line in frontmatter.lines() {
+        let (key, value) = line
+            .split_once(": ")
+            .unwrap_or_else(|| panic!("not a `key: value` line: {line}"));
+        let quoted = value.len() > 1 && value.starts_with('"') && value.ends_with('"');
+
+        assert!(["name", "description"].contains(&key), "unexpected key `{key}`");
+        if quoted {
+            assert!(
+                !value[1..value.len() - 1].contains(['"', '\\']),
+                "`{key}` has a character to escape"
+            );
+        } else {
+            assert!(
+                !value.contains(": ") && !value.contains(" #") && !value.starts_with('"'),
+                "`{key}` needs double quotes to be valid YAML: {value}"
+            );
+        }
+    }
+}
+
 /// Every API the skill names. Each one is used in `apis_named_in_the_skill` below, so renaming it
 /// fails to compile.
 const APIS: &[&str] = &[
+    "use telegram_laravel::prelude::*;",
     "TelegramServiceProvider::routes",
-    "bot.command",
-    "ctx.reply",
-    "CallbackData",
-    "bot.callback_data::<T, _>",
+    "pub fn routes(bot: &mut Bot)",
+    "bot.middleware(",
+    "bot.command(",
+    "bot.message(",
+    "bot.fallback(",
+    ".when(",
+    ".description(",
+    "ctx.reply(",
+    "ctx.from()",
+    "ctx.text()",
+    "ctx.message()",
+    "`CallbackData::PREFIX`",
+    "Button::data",
+    "bot.callback_data::<T, _>(handler)",
     "ctx.data::<T>()",
-    "Menu",
+    "ctx.edit(text)",
+    "`Menu::render`",
+    "`Menu::tap`",
     "bot.menu::<M>()",
-    "ctx.open",
     "open::<M>",
-    "Conversation",
+    "ctx.open(value)",
+    "`Conversation::start`",
+    "`Conversation::handle`",
+    "`Flow::Wait`",
+    "`Flow::End`",
+    "`Flow::Pass`",
+    "`Conversation::CAPTURES_EVERYTHING`",
     "bot.conversation::<C>()",
-    "ctx.start",
     "start::<C>",
+    "ctx.start(value)",
     "Inject<Telegram>",
-    "telegram.bot(",
-    "TelegramError",
+    "telegram.bot(\"admin\")",
+    "telegram_laravel::api::AsyncTelegramApi",
+    "`TelegramError` trait (in the prelude)",
+    "is_blocked()",
     "is_unreachable()",
-    "Payload",
-    "ctx.invoice",
-    "bot.pre_checkout::<T, _>",
-    "bot.paid::<T, _>",
-    "ctx.payment()",
-    "decline(",
+    "is_rate_limited()",
+    "retry_after()",
+    "`Payload::PREFIX`",
+    "ctx.invoice(title, description, &payload, stars)",
+    "bot.pre_checkout::<T, _>(check)",
+    "Err(decline(\"Sold out\"))",
+    "bot.paid::<T, _>(deliver)",
+    "ctx.payment()?.telegram_payment_charge_id",
     "ctx.file()",
-    "ctx.download",
-    "Telegram::fake()",
+    "ctx.download(&file.id)",
+    "use telegram_laravel::testing::prelude::*;",
+    "app.swap(Telegram::fake())",
     "app.telegram()",
-    "assert_sent",
+    ".text(\"/start\")",
+    ".tap(value)",
+    ".callback(\"raw\")",
+    ".pre_checkout(payload, stars)",
+    ".successful_payment(payload, stars)",
+    ".update(json!(",
+    ".from(42)",
+    ".chat(-100)",
+    ".bot(\"admin\")",
+    ".allow_errors()",
+    "app.telegram().conversation::<C>()",
+    "app.telegram().menu::<M>()",
+    "assert_sent(method, check)",
+    "assert_sent_times",
+    "assert_not_sent",
+    "assert_nothing_sent",
+    "assert_approved",
+    "assert_declined",
+    "telegram.fail(",
+    "telegram.file(id, bytes)",
+    "app.travel(61.minutes())",
 ];
 
-#[allow(dead_code)]
-async fn apis_named_in_the_skill<T: CallbackData, M: Menu + Default, C: Conversation + Default, P: Payload>(
+#[expect(dead_code, reason = "it only has to compile")]
+async fn apis_named_in_the_skill<T, M, C, P>(
     bot: &mut Bot,
     ctx: Context,
     telegram: Inject<Telegram>,
     payload: P,
     app: Application,
-) -> laravel::Result<()> {
+) -> laravel::Result<()>
+where
+    T: CallbackData + Default,
+    M: Menu + Default,
+    C: Conversation + Default,
+    P: Payload + Clone,
+{
     async fn handler(_ctx: Context) -> laravel::Result<()> {
-        Err(telegram_laravel::decline("Sold out"))
+        Err(decline("Sold out"))
     }
 
-    let _ = telegram_laravel::TelegramServiceProvider::routes(|bot| {
-        bot.command("start", handler);
+    async fn middleware(ctx: Context, next: Next) -> laravel::Result<()> {
+        next.run(ctx).await
+    }
+
+    let _ = telegram_laravel::TelegramServiceProvider::routes(|bot: &mut Bot| {
+        bot.middleware(middleware);
+        bot.command("start", handler).description("Start the bot");
+        bot.message(handler).when(|ctx| ctx.text().is_some());
+        bot.fallback(handler).when(|ctx| ctx.message().is_some());
     });
     bot.callback_data::<T, _>(handler);
     bot.menu::<M>();
-    bot.command("settings", telegram_laravel::open::<M>);
+    bot.command("settings", open::<M>);
     bot.conversation::<C>();
-    bot.command("signup", telegram_laravel::start::<C>);
+    bot.command("signup", start::<C>);
     bot.pre_checkout::<P, _>(handler);
     bot.paid::<P, _>(handler);
 
+    let _ = (T::PREFIX, P::PREFIX, C::CAPTURES_EVERYTHING);
+    let _ = (M::render, M::tap, C::start, C::handle);
+    let _ = [Flow::Wait, Flow::End, Flow::Pass];
+    let _ = Keyboard::new().row([Button::data("Yes", T::default())]);
+
+    ctx.from()?;
     ctx.data::<T>()?;
+    ctx.edit("Thanks").await?;
     ctx.open(M::default()).await?;
     ctx.start(C::default()).await?;
     ctx.invoice("Pro", "30 days of Pro", &payload, 250).await?;
-    ctx.payment()?;
+    let _ = &ctx.payment()?.telegram_payment_charge_id;
     if let Some(file) = ctx.file() {
         ctx.download(&file.id).await?;
     }
     if let Err(error) = ctx.reply("Hi").await
-        && error.is_unreachable()
+        && (error.is_blocked() || error.is_unreachable() || error.is_rate_limited())
     {
-        telegram.bot("admin").username().await?;
+        error.retry_after();
+        let _ = telegram.bot("admin").get_me().await;
     }
 
     let fake = app.swap(Telegram::fake());
-    app.telegram().text("/start").await;
+    fake.fail("sendMessage", 403, "Forbidden: bot was blocked by the user");
+    fake.file("photo-1", b"hello".to_vec());
+    app.telegram().text("/start").from(42).chat(-100).bot("admin").await;
+    app.telegram().tap(T::default()).await;
+    app.telegram().callback("raw").await;
+    app.telegram().pre_checkout(payload.clone(), 250).await;
+    app.telegram().successful_payment(payload, 250).await;
+    app.telegram().update(json!({})).allow_errors().await;
+    app.telegram().conversation::<C>().await;
+    app.telegram().menu::<M>().await;
+    app.travel(61.minutes());
     fake.assert_sent("sendMessage", |p| p["text"] == "Hi");
+    fake.assert_sent_times("sendMessage", 1);
+    fake.assert_not_sent("sendPhoto");
+    fake.assert_nothing_sent();
+    fake.assert_approved();
+    fake.assert_declined("Sold out");
 
     Ok(())
 }
@@ -113,11 +222,10 @@ fn skill_mentions_only_real_apis() {
 
 #[test]
 fn skill_names_only_real_commands() {
-    let console = ["run.rs", "webhook.rs", "commands.rs"]
-        .map(|file| {
-            std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/console").join(file)).unwrap()
-        })
-        .concat();
+    let console: String = std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/console"))
+        .unwrap()
+        .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+        .collect();
 
     for command in [
         "telegram:run",
@@ -153,13 +261,14 @@ fn skill_links_every_doc() {
 
 #[test]
 fn docs_path_script_finds_the_docs() {
-    let available = |program: &str| {
-        Command::new("sh")
+    let missing = ["python3", "rustc"].into_iter().find(|program| {
+        !Command::new("sh")
             .args(["-c", &format!("command -v {program}")])
             .output()
-    };
-    if !available("python3").is_ok_and(|output| output.status.success()) {
-        eprintln!("skipped: sh or python3 is missing");
+            .is_ok_and(|output| output.status.success())
+    });
+    if let Some(program) = missing {
+        eprintln!("skipped: sh or {program} is missing");
         return;
     }
 
