@@ -277,3 +277,61 @@ fn wrong_prefix_or_extra_fields_fail_to_decode() {
     assert!(decode::<SettingsAction>("settings:Nope").is_err());
     assert!(decode::<Text>("t:a\\x::z").is_err());
 }
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct Aliased {
+    #[serde(alias = "z")]
+    a: u8,
+    b: u8,
+}
+
+impl CallbackData for Aliased {
+    const PREFIX: &'static str = "p";
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct Skipping {
+    a: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    b: Option<u8>,
+    c: u8,
+}
+
+impl CallbackData for Skipping {
+    const PREFIX: &'static str = "p";
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct Flattened {
+    a: u8,
+    #[serde(flatten)]
+    inner: Inner,
+}
+
+impl CallbackData for Flattened {
+    const PREFIX: &'static str = "p";
+}
+
+#[test]
+fn field_attributes_that_break_positions_fail_to_encode() {
+    let aliased = message(encode(&Aliased { a: 1, b: 2 }).unwrap_err());
+
+    assert!(aliased.contains("Aliased"), "{aliased}");
+    assert!(aliased.contains("#[serde(alias)]"), "{aliased}");
+
+    let skipping = message(encode(&Skipping { a: 1, b: None, c: 3 }).unwrap_err());
+
+    assert!(skipping.contains("Skipping"), "{skipping}");
+    assert!(skipping.contains("#[serde(skip_serializing_if)]"), "{skipping}");
+
+    let flattened = message(
+        encode(&Flattened {
+            a: 1,
+            inner: Inner { id: 2 },
+        })
+        .unwrap_err(),
+    );
+
+    assert!(flattened.contains("Flattened"), "{flattened}");
+    assert!(flattened.contains("#[serde(flatten)]"), "{flattened}");
+}

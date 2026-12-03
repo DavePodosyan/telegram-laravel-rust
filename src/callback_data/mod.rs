@@ -29,6 +29,15 @@
 //! Buttons stay in chats after the type changes. Data written by an older version still decodes
 //! when the only change is new fields at the end marked `#[serde(default)]`. Renaming, reordering,
 //! removing or inserting fields anywhere else makes old buttons fail to decode.
+//!
+//! # Unsupported serde attributes
+//!
+//! Fields are matched by position, so attributes that change which fields are written or how
+//! they are named on the way in can't be used: `#[serde(alias)]`, `#[serde(skip_serializing)]`,
+//! `#[serde(skip_serializing_if)]` and `#[serde(flatten)]`. [`encode`] decodes every value it
+//! writes and fails with a hint when it doesn't read back the same, so these show up the first
+//! time a button is built (in tests too), not when someone presses it. `#[serde(rename)]`,
+//! `#[serde(skip)]` and `#[serde(default)]` work.
 
 mod de;
 mod ser;
@@ -79,17 +88,25 @@ pub trait CallbackData: Serialize + DeserializeOwned + Send + Sync + 'static {
 pub fn encode<T: CallbackData>(value: &T) -> laravel::Result<String> {
     check_prefix::<T>()?;
 
-    let fields = ser::to_fields(value).map_err(|error| {
-        laravel::abort_with(
-            500,
-            format!("Can't encode `{}` as callback data: {error}", type_name::<T>()),
-        )
-    })?;
+    let data = write(value)?;
 
-    let mut data = T::PREFIX.to_owned();
-    for field in fields {
-        data.push(':');
-        data.push_str(&field);
+    let rest = &data[T::PREFIX.len()..];
+    let read_back = de::from_fields::<T>(rest)
+        .map_err(|error| error.to_string())
+        .and_then(|decoded| match write(&decoded) {
+            Ok(again) if again == data => Ok(()),
+            Ok(again) => Err(format!("it reads back as `{again}`")),
+            Err(error) => Err(error.to_string()),
+        });
+    if let Err(error) = read_back {
+        return Err(laravel::abort_with(
+            500,
+            format!(
+                "`{}` encodes to `{data}`, which doesn't decode back to the same value: {error}. {}",
+                type_name::<T>(),
+                ser::POSITIONAL,
+            ),
+        ));
     }
 
     if data.len() > LIMIT {
@@ -101,6 +118,23 @@ pub fn encode<T: CallbackData>(value: &T) -> laravel::Result<String> {
                 data.len(),
             ),
         ));
+    }
+
+    Ok(data)
+}
+
+fn write<T: CallbackData>(value: &T) -> laravel::Result<String> {
+    let fields = ser::to_fields(value).map_err(|error| {
+        laravel::abort_with(
+            500,
+            format!("Can't encode `{}` as callback data: {error}", type_name::<T>()),
+        )
+    })?;
+
+    let mut data = T::PREFIX.to_owned();
+    for field in fields {
+        data.push(':');
+        data.push_str(&field);
     }
 
     Ok(data)

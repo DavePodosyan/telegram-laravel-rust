@@ -5,6 +5,9 @@ use super::Error;
 
 const SUPPORTED: &str = "Callback data fields can be numbers, `bool`, `char`, strings, enums without data, or `Option` of those; put an id in the button and look the details up when it's pressed.";
 
+/// Why a struct's fields might not line up with their positions in the data.
+pub(super) const POSITIONAL: &str = "Callback data matches fields by position, so #[serde(alias)], #[serde(skip_serializing)], #[serde(skip_serializing_if)] and #[serde(flatten)] can't be used on its fields; remove them.";
+
 /// Writes a top-level value as its escaped fields, without the prefix.
 pub(super) fn to_fields<T: Serialize + ?Sized>(value: &T) -> Result<Vec<String>, Error> {
     let mut fields = Vec::new();
@@ -151,7 +154,9 @@ impl<'a> Serializer for Top<'a> {
     }
 
     fn serialize_map(self, _: Option<usize>) -> Result<Self::SerializeMap, Error> {
-        Err(not_a_container("a map"))
+        Err(Error(format!(
+            "callback data must be a struct, unit struct or enum, not a map. {POSITIONAL}"
+        )))
     }
 
     fn serialize_struct(self, _: &'static str, _: usize) -> Result<Compound<'a>, Error> {
