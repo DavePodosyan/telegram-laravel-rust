@@ -7,9 +7,10 @@ use laravel::container::Inject;
 use laravel::time::Timestamp;
 
 use super::run::parse_allowed_updates;
+use super::select;
 use crate::Telegram;
 use crate::client::{describe, mask_token};
-use crate::config::{BotConfig, TelegramConfig, env_prefix};
+use crate::config::{BotConfig, env_prefix};
 use crate::webhook::webhook;
 
 /// Point Telegram at this application's webhook, with the bot's webhook secret.
@@ -267,40 +268,6 @@ fn format_info(bot: &BotConfig, info: &WebhookInfo) -> Vec<String> {
         format!("Allowed updates: {allowed_updates}"),
         format!("Secret configured: {secret}"),
     ]
-}
-
-/// The bots to act on: every registered bot with `--all`, else the named one or `default`.
-fn select(console: &mut Console, bot: Option<String>, all: bool) -> Option<Vec<BotConfig>> {
-    let config = laravel::config();
-    let bots = &config.section::<TelegramConfig>().bots;
-
-    if all {
-        if let Some(bot) = bot {
-            console.error(format!(
-                "Pass a bot name or --all, not both. Run it with `{bot}` alone, or with --all for every bot."
-            ));
-
-            return None;
-        }
-
-        return Some(bots.clone());
-    }
-
-    let name = bot.unwrap_or_else(|| "default".to_owned());
-
-    if let Some(bot) = bots.iter().find(|bot| bot.name == name) {
-        return Some(vec![bot.clone()]);
-    }
-
-    let mut names: Vec<_> = bots.iter().map(|bot| bot.name.as_str()).collect();
-    names.sort_unstable();
-
-    console.error(format!(
-        "No Telegram bot named `{name}` is registered. Registered bots: {}.",
-        names.join(", ")
-    ));
-
-    None
 }
 
 /// `text` with the bot's token and webhook secret hidden, however Telegram or a URL carried them.

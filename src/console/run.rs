@@ -3,6 +3,7 @@ use laravel::console::{Console, command};
 use laravel::container::Inject;
 use serde_json::Value;
 
+use super::unknown_bot;
 use crate::Telegram;
 use crate::polling::{self, Options, Stop};
 use crate::webhook::Routers;
@@ -30,13 +31,7 @@ pub async fn run_bot(
     routers: Inject<Routers>,
 ) -> laravel::Result<u8> {
     let Some(routes) = routers.0.get(&bot) else {
-        let mut names: Vec<_> = routers.0.keys().map(String::as_str).collect();
-        names.sort_unstable();
-
-        console.error(format!(
-            "No Telegram bot named `{bot}` is registered. Registered bots: {}.",
-            names.join(", ")
-        ));
+        unknown_bot(console, &bot, routers.0.keys().map(String::as_str));
 
         return Ok(1);
     };

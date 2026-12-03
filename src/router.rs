@@ -43,6 +43,7 @@ pub struct Route {
     middleware: Vec<ErasedMiddleware>,
     filters: Vec<Predicate>,
     ends_conversation: bool,
+    description: Option<String>,
 }
 
 /// What a route matched: the handler to run and what to attach to its [`Context`].
@@ -273,7 +274,20 @@ impl Bot {
             middleware: self.middleware.clone(),
             filters: Vec::new(),
             ends_conversation: false,
+            description: None,
         }
+    }
+
+    /// The commands `telegram:commands:sync` puts in the bot's menu: every command route with a
+    /// description, as `(name, description)` in registration order.
+    pub(crate) fn menu_commands(&self) -> Vec<(String, String)> {
+        self.routes
+            .iter()
+            .filter_map(|route| match (&route.kind, &route.description) {
+                (Kind::Command(name), Some(description)) => Some((name.clone(), description.clone())),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The first route that matches, in registration order, then the fallback.
@@ -291,6 +305,24 @@ impl Route {
     /// Only matches updates `predicate` accepts. Calling it again requires every predicate to accept.
     pub fn when(&mut self, predicate: impl Fn(&Context) -> bool + Send + Sync + 'static) -> &mut Self {
         self.filters.push(Box::new(predicate));
+
+        self
+    }
+
+    /// Describes this command in the menu that `telegram:commands:sync` sends to Telegram.
+    ///
+    /// Commands without a description stay out of the menu, which hides them from people.
+    ///
+    /// # Panics
+    ///
+    /// Panics when this isn't a command route.
+    pub fn description(&mut self, text: &str) -> &mut Self {
+        assert!(
+            matches!(self.kind, Kind::Command(_)),
+            "Telegram routes: only command routes have descriptions. Call .description(..) on bot.command(..)."
+        );
+
+        self.description = Some(text.to_owned());
 
         self
     }
