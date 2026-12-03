@@ -199,7 +199,8 @@ impl Bot {
     /// Returning `Ok` approves; returning [`decline`](crate::decline) declines with its reason; any
     /// other error, a panic, or taking longer than 8 seconds declines with a generic reason and
     /// reports the error. A pre-checkout query that no route matches is approved. The handler reads
-    /// the value with [`ctx.payload::<T>()`](Context::payload).
+    /// the value with [`ctx.payload::<T>()`](Context::payload). Pre-checkout queries never reach
+    /// conversations, so `.ends_conversation()` has no effect, and neither has `.description(..)`.
     ///
     /// # Panics
     ///
@@ -212,7 +213,9 @@ impl Bot {
     ///
     /// The handler reads the value with [`ctx.payload::<T>()`](Context::payload) and the payment
     /// with [`ctx.payment()`](Context::payment). Payment messages never reach conversations, menus,
-    /// other routes or the fallback.
+    /// other routes or the fallback, but the handler may start or end the payer's conversation
+    /// with [`ctx.start`](Context::start) or [`ctx.end_conversation`](Context::end_conversation).
+    /// `.ends_conversation()` and `.description(..)` have no effect on it.
     ///
     /// # Panics
     ///
@@ -222,6 +225,9 @@ impl Bot {
     }
 
     /// Runs `handler` for a message with a `refunded_payment` whose invoice payload is a `T`.
+    ///
+    /// Like [`paid`](Self::paid), it may start or end the payer's conversation, and
+    /// `.ends_conversation()` and `.description(..)` have no effect on it.
     ///
     /// # Panics
     ///

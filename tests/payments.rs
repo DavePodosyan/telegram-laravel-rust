@@ -258,6 +258,14 @@ async fn deliver(ctx: Context) -> laravel::Result<()> {
     Ok(())
 }
 
+async fn blank_decline(_: Context) -> laravel::Result<()> {
+    Err(decline("  "))
+}
+
+async fn onboard(ctx: Context) -> laravel::Result<()> {
+    ctx.start(Survey::default()).await
+}
+
 async fn refunded(ctx: Context) -> laravel::Result<()> {
     let order: Order = ctx.payload()?;
     ctx.reply(format!("refunded {order:?}")).await?;
@@ -284,6 +292,19 @@ fn checked() -> Application {
 fn declining() -> Application {
     with_routes(|bot| {
         bot.pre_checkout::<Order, _>(sold_out);
+    })
+}
+
+fn blank_declining() -> Application {
+    with_routes(|bot| {
+        bot.pre_checkout::<Order, _>(blank_decline);
+    })
+}
+
+fn onboarding() -> Application {
+    with_routes(|bot| {
+        bot.conversation::<Survey>();
+        bot.paid::<Order, _>(onboard);
     })
 }
 
@@ -538,3 +559,29 @@ async fn one_prefix_for_two_payload_types_panics(_app: Application) {}
 
 #[laravel::test(app = one_prefix_per_kind)]
 async fn payment_kinds_have_their_own_prefixes(_app: Application) {}
+
+#[laravel::test(app = blank_declining)]
+async fn blank_decline_reason_is_generic(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().pre_checkout(Order::Pro, 250).await.assert_ok();
+
+    telegram.assert_declined("Something went wrong. Please try again.");
+    telegram.assert_sent_times("answerPreCheckoutQuery", 1);
+}
+
+#[laravel::test(app = onboarding)]
+async fn paid_route_can_start_a_conversation(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().successful_payment(Order::Pro, 250).await.assert_ok();
+    app.telegram().text("hello").await.assert_ok();
+
+    assert_eq!(texts(&telegram), ["survey"]);
+    let survey = app
+        .telegram()
+        .conversation::<Survey>()
+        .await
+        .expect("the survey is active");
+    assert_eq!(survey.answers, 1);
+}

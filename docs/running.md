@@ -122,7 +122,7 @@ Telegram limits how fast a bot sends, and answers `429 Too Many Requests` past t
 
 | Limit | Applies to |
 | --- | --- |
-| 30 calls a second | All of the bot's calls that have a `chat_id`. |
+| 30 calls a second | All of the bot's calls that have a `chat_id`, and the answer to a [pre-checkout query](payments.md#checking-before-the-charge), which has none. |
 | 3 messages every 3 seconds | Each private chat (a positive `chat_id`). |
 | 20 messages a minute | Each group or channel (a negative `chat_id`, or an `@username`). |
 

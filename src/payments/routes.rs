@@ -7,6 +7,7 @@ use frankenstein::response::MethodResponse;
 use frankenstein::updates::UpdateContent;
 
 use crate::Context;
+use crate::conversation::beside;
 use crate::errors::into_laravel;
 use crate::pipeline::Outcome;
 use crate::router::{Bot, Payment};
@@ -18,7 +19,8 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(8);
 /// The reason given when a check fails for any reason but [`decline`].
 const SOMETHING_WENT_WRONG: &str = "Something went wrong. Please try again.";
 
-/// Declines the payment a pre-checkout route is checking, showing `reason` to the person.
+/// Declines the payment a pre-checkout route is checking, showing `reason` to the person. A
+/// blank `reason` shows "Something went wrong. Please try again." instead, since Telegram needs one.
 ///
 /// ```
 /// use telegram_laravel::prelude::*;
@@ -117,7 +119,9 @@ async fn check(bot: &Bot, ctx: &Context, query: &PreCheckoutQuery) -> Outcome {
     let (reason, failure) = match result {
         Ok(()) => (None, None),
         Err(error) => match error.downcast_ref::<Decline>() {
-            Some(Decline(reason)) => (Some(reason.clone()), None),
+            // Telegram rejects an empty error_message, so a blank reason gets the generic one.
+            Some(Decline(reason)) if !reason.trim().is_empty() => (Some(reason.clone()), None),
+            Some(_) => (Some(SOMETHING_WENT_WRONG.to_owned()), None),
             None => (Some(SOMETHING_WENT_WRONG.to_owned()), Some(error)),
         },
     };
@@ -157,7 +161,8 @@ async fn answer(ctx: &Context, query: &PreCheckoutQuery, reason: Option<String>)
         .map_err(into_laravel)
 }
 
-/// Runs the paid or refunded route for a payment message.
+/// Runs the paid or refunded route for a payment message, under the person's conversation lock,
+/// so a conversation it starts or ends is applied.
 async fn deliver(bot: &Bot, ctx: &Context, payment: Payment) -> Outcome {
     let Some(matched) = bot.find_payment(ctx) else {
         tracing::warn!(
@@ -169,5 +174,10 @@ async fn deliver(bot: &Bot, ctx: &Context, payment: Payment) -> Outcome {
         return Outcome::Handled;
     };
 
-    Outcome::from_result(run_guarded(&matched.middleware, matched.handler, ctx.clone()).await)
+    let result = beside(bot, ctx, || {
+        run_guarded(&matched.middleware, matched.handler, ctx.clone())
+    })
+    .await;
+
+    Outcome::from_result(result)
 }

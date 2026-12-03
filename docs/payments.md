@@ -72,7 +72,7 @@ The package answers the query, exactly once, from what the check returns:
 | The check | Answer |
 | --- | --- |
 | returns `Ok(())` | Approved. |
-| returns `Err(decline(reason))` | Declined. Telegram shows the person `reason`. |
+| returns `Err(decline(reason))` | Declined. Telegram shows the person `reason`, or the generic reason below when `reason` is blank. |
 | returns any other error, or panics | Declined with "Something went wrong. Please try again." The error is reported like any failed handler. |
 | runs longer than 8 seconds | Stopped and declined with the same generic reason. The error "The pre-checkout check took longer than 8 seconds" is reported. |
 
@@ -114,7 +114,7 @@ Telegram then sends a message with a `refunded_payment`. Handle it with `bot.ref
 
 ## Where payment updates go
 
-Pre-checkout queries and payment messages go only to payment routes: never to menus, conversations, other routes such as `bot.update(..)`, or the fallback. A person in the middle of a [conversation](conversations.md) can pay without the conversation seeing the payment, and it stays as it was.
+Pre-checkout queries and payment messages go only to payment routes: never to menus, conversations, other routes such as `bot.update(..)`, or the fallback. A person in the middle of a [conversation](conversations.md) can pay without the conversation seeing the payment, and it stays as it was. A `paid` or `refunded` handler may still start or end the payer's conversation with `ctx.start(..)` or `ctx.end_conversation()`, such as starting an onboarding flow after a purchase; it runs under the person's [lock](conversations.md#one-update-at-a-time), like a menu tap. `.ends_conversation()` and `.description(..)` have no effect on payment routes.
 
 A payment message that no `paid` or `refunded` route matches is logged at `warn` ("A Telegram payment reached no payment route") and otherwise ignored.
 
