@@ -38,14 +38,14 @@ Each `getUpdates` returns a batch of updates. The poller handles the whole batch
 - An update that is [busy](conversations.md#one-update-at-a-time), because an earlier update still holds the lock of the same conversation or menu, or that can't reach the cache store, is retried after 1 second, then 2, then 4, doubling up to 30 seconds, until it goes through. On the webhook, a `503` makes Telegram resend it. Here the poller waits instead, and the rest of the batch waits with it.
 - A handler that fails is logged at error level and passed to `laravel::report`, as on the webhook. It isn't retried.
 
-When `getUpdates` itself fails, the poller logs a warning and retries with the same backoff. Two errors stop the command with exit code `1` and an explanation:
+When `getUpdates` itself fails, the poller logs a warning and retries with the same backoff. These errors stop the command with exit code `1` and an explanation:
 
-- `401`: Telegram rejected the token. Check `TELEGRAM_TOKEN` (`TELEGRAM_ADMIN_TOKEN` for `admin`).
-- `409`: another `telegram:run` is polling the bot, or a webhook was set while it polled.
+- `401` or `404`: Telegram rejected the token, or it isn't a token at all. Check `TELEGRAM_TOKEN` (`TELEGRAM_ADMIN_TOKEN` for `admin`).
+- `409`: another `telegram:run` is polling the bot, or a webhook was set while it polled. If the `409` comes right after a batch was handled, that batch wasn't confirmed, so the webhook or the other poller may receive it again.
 
 ### Stopping
 
-Press Ctrl+C, or send `SIGTERM` on Unix, to stop. The poller finishes the batch in progress, confirms it, and exits with `0`. A second Ctrl+C stops at once: the batch isn't confirmed, so Telegram sends all of it again on the next start, including updates that were already handled.
+Press Ctrl+C, or send `SIGTERM` on Unix, to stop. The poller finishes the batch in progress, confirms it, and exits with `0`. A second Ctrl+C stops at once: the batch isn't confirmed, so Telegram sends all of it again on the next start, including updates that were already handled. Ctrl+C also stops a start that hangs, such as a slow `getWebhookInfo`, and a final confirmation that hangs, in which case Telegram sends the batch again.
 
 ### `--once`
 
@@ -126,17 +126,17 @@ Telegram limits how fast a bot sends, and answers `429 Too Many Requests` past t
 | 3 messages every 3 seconds | Each private chat (a positive `chat_id`). |
 | 20 messages a minute | Each group or channel (a negative `chat_id`, or an `@username`). |
 
-Only calls that create messages count toward a chat's limit: the `send*` methods (except `sendChatAction`), `copyMessage`, `copyMessages`, `forwardMessage` and `forwardMessages`. Edits, deletes and chat actions count only toward the overall limit, so a reply followed by edits or a menu redraw never waits on the chat. Calls without a `chat_id`, such as `answerCallbackQuery`, aren't paced.
+Only calls that create messages count toward a chat's limit: the `send*` methods (except `sendChatAction` and drafts such as `sendMessageDraft`, which update a message rather than create one), `copyMessage`, `copyMessages`, `forwardMessage` and `forwardMessages`. Edits, deletes and chat actions count only toward the overall limit, so a reply followed by edits or a menu redraw never waits on the chat. Calls without a `chat_id`, such as `answerCallbackQuery`, aren't paced.
 
 The counts live in the application's cache. Use a store every process shares, such as `CACHE_STORE=database` or `redis`, so the web server, queue workers and poller count together. If the cache fails, calls go out unpaced and a warning is logged.
 
 ### The wait budget
 
-A paced call waits for its turn, up to the bot's budget: 10 seconds, or `TELEGRAM_MAX_WAIT` in seconds (`TELEGRAM_ADMIN_MAX_WAIT` for `admin`). While handling an update, from the webhook or `telegram:run`, every call the update makes shares one budget, so its waits together stay within the budget. Outside an update, in a job, a console command or other code, each call has a budget of its own.
+A paced call waits for its turn, up to the bot's budget: 10 seconds, or `TELEGRAM_MAX_WAIT` in seconds (`TELEGRAM_ADMIN_MAX_WAIT` for `admin`). While handling an update, from the webhook or `telegram:run`, every call the update makes shares one budget, so its waits together stay within the budget. An update's waits also never take it past 25 seconds from its start, counting the time it waited for the person's [lock](conversations.md#one-update-at-a-time) and the handler's own work, so an update that started late gets less than the full budget. Outside an update, in a job, a console command or other code, each call has a budget of its own.
 
-Tasks a handler starts with `tokio::spawn` don't share the update's budget. Each call in them gets its own.
+Tasks a handler starts with `laravel::task::spawn` or `tokio::spawn` don't share the update's budget or its deadline. Each call in them gets its own budget.
 
-The webhook route has 30 seconds to answer before Laravel Rust answers `503`, and Telegram sends the update again. The 10-second budget leaves room for the handler's own work. A `TELEGRAM_MAX_WAIT` of 30 or more lets pacing alone use up the request, so a busy update can time out and run twice. Keep it well below 30 for bots on the webhook.
+The webhook route has 30 seconds to answer before Laravel Rust answers `503`, and Telegram sends the update again. The 25-second limit keeps an update's waits inside that, with room for the reply. A `TELEGRAM_MAX_WAIT` of 30 or more lets pacing alone use up those 25 seconds, so the handler's own work can push the request past 30, and a busy update can time out and run twice. Keep it well below 30 for bots on the webhook.
 
 ### 429 errors
 

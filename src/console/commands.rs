@@ -146,15 +146,21 @@ fn validate(commands: &[(String, String)]) -> Result<(), String> {
 
         let length = name.chars().count();
 
-        if length > MAX_NAME || !name.chars().all(|c| matches!(c, 'a'..='z' | '0'..='9' | '_')) {
+        if !(1..=MAX_NAME).contains(&length) || !name.chars().all(|c| matches!(c, 'a'..='z' | '0'..='9' | '_')) {
             return Err(format!(
                 "`{name}` isn't a name Telegram accepts. Menu commands are 1 to {MAX_NAME} characters of lowercase letters, digits and `_`. Rename it, or drop its .description(..) to keep it out of the menu."
             ));
         }
 
+        if description.trim().is_empty() {
+            return Err(format!(
+                "the description of `{name}` is blank. Telegram wants 1 to {MAX_DESCRIPTION} characters."
+            ));
+        }
+
         let length = description.chars().count();
 
-        if description.trim().is_empty() || length > MAX_DESCRIPTION {
+        if length > MAX_DESCRIPTION {
             return Err(format!(
                 "the description of `{name}` is {length} characters. Telegram wants 1 to {MAX_DESCRIPTION}."
             ));
@@ -162,4 +168,27 @@ fn validate(commands: &[(String, String)]) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn menu(name: &str, description: &str) -> Vec<(String, String)> {
+        vec![(name.to_owned(), description.to_owned())]
+    }
+
+    #[test]
+    fn an_empty_name_breaks_the_length_rule() {
+        let error = validate(&menu("", "Nameless")).unwrap_err();
+
+        assert!(error.contains("1 to 32 characters"), "{error}");
+    }
+
+    #[test]
+    fn a_whitespace_description_is_blank() {
+        let error = validate(&menu("start", "   ")).unwrap_err();
+
+        assert!(error.contains("the description of `start` is blank"), "{error}");
+    }
 }

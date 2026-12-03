@@ -20,6 +20,12 @@ fn select(console: &mut Console, bot: Option<String>, all: bool) -> Option<Vec<B
             return None;
         }
 
+        if bots.is_empty() {
+            console.warn(
+                "No Telegram bots are registered, so there is nothing to do. Register one with TelegramServiceProvider::routes(..) or .bot(..).",
+            );
+        }
+
         return Some(bots.clone());
     }
 

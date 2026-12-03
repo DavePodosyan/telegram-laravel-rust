@@ -225,6 +225,19 @@ async fn a_conflict_stops_polling(app: Application) {
 }
 
 #[laravel::test(app = app)]
+async fn a_malformed_token_stops_polling(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+    telegram.fail("getUpdates", 404, "Not Found");
+
+    app.command("telegram:run")
+        .await
+        .assert_failed()
+        .assert_error_output_contains("Check TELEGRAM_TOKEN");
+
+    telegram.assert_sent_times("getUpdates", 1);
+}
+
+#[laravel::test(app = app)]
 async fn a_stop_request_exits_successfully(app: Application) {
     let telegram = app.swap(Telegram::fake());
 
@@ -234,6 +247,44 @@ async fn a_stop_request_exits_successfully(app: Application) {
         .assert_successful();
 
     telegram.assert_not_sent("sendMessage");
+}
+
+#[laravel::test(app = app)]
+async fn a_stop_during_a_batch_finishes_and_confirms_it(app: Application) {
+    tokio::time::pause();
+    let telegram = app.swap(Telegram::fake());
+    app.telegram().from(1).text("slow").enqueue().await;
+    let last = app.telegram().from(2).text("slow").enqueue().await;
+
+    app.command("telegram:run")
+        .sends_signal(Signal::Interrupt)
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Stopping after the updates in progress");
+
+    assert_eq!(Calls::all().await.len(), 2);
+    assert_eq!(offsets(&telegram).last(), Some(&json!(last + 1)));
+}
+
+#[laravel::test(app = app)]
+async fn a_second_stop_during_a_batch_leaves_it_unconfirmed(app: Application) {
+    tokio::time::pause();
+    let telegram = app.swap(Telegram::fake());
+    app.telegram().from(1).text("slow").enqueue().await;
+    let last = app.telegram().from(2).text("slow").enqueue().await;
+
+    app.command("telegram:run")
+        .sends_signal(Signal::Interrupt)
+        .sends_signal(Signal::Interrupt)
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Telegram will send them again");
+
+    assert!(
+        !offsets(&telegram).contains(&json!(last + 1)),
+        "{:?}",
+        offsets(&telegram)
+    );
 }
 
 #[laravel::test(app = app)]

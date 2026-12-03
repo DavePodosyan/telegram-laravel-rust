@@ -59,6 +59,15 @@ impl Stop {
     async fn abandoned(&self) {
         let _ = self.abandon.clone().wait_for(|abandon| *abandon).await;
     }
+
+    /// Waits for the next stop request: the first, or the second when the first already came.
+    async fn next(&self) {
+        if self.shutdown.is_requested() {
+            self.abandoned().await;
+        } else {
+            self.shutdown.wait().await;
+        }
+    }
 }
 
 fn stop_signals() -> Vec<Signal> {
@@ -91,18 +100,21 @@ async fn poll(
 ) -> Result<(), String> {
     let bot = client.bot_name();
 
-    check_webhook(console, client, options.delete_webhook).await?;
+    let start = async {
+        check_webhook(console, client, options.delete_webhook).await?;
 
-    let username = client.username().await.map_err(|error| error.to_string())?;
+        client.username().await.map_err(|error| error.to_string())
+    };
+    let username = task::select! {
+        started = start => started?,
+        () = stop.shutdown.wait() => return Ok(()),
+    };
     console.info(format!("Polling @{username} (bot `{bot}`). Press Ctrl+C to stop."));
 
     let mut offset = None;
     let mut backoff = Backoff::default();
 
     loop {
-        // Signal traps only run while the command yields, and a batch that's ready at once doesn't.
-        tokio::task::yield_now().await;
-
         if stop.shutdown.is_requested() {
             break;
         }
@@ -173,10 +185,18 @@ async fn poll(
         if options.once {
             break;
         }
+
+        // Signal traps only run while the command yields, and a batch that's ready at once doesn't.
+        tokio::task::yield_now().await;
     }
 
     if let Some(offset) = offset {
-        confirm(client, offset).await;
+        task::select! {
+            () = confirm(client, offset) => {}
+            () = stop.next() => {
+                console.warn("Stopped before the handled updates were confirmed. Telegram will send them again.");
+            }
+        }
     }
 
     Ok(())
@@ -335,9 +355,10 @@ async fn handle_update(routes: &Bot, client: &Client, update: Update) {
     }
 }
 
-/// Whether polling can't go on: a rejected token, or another consumer of the bot's updates.
+/// Whether polling can't go on: a rejected or malformed token, or another consumer of the bot's
+/// updates.
 fn is_fatal(error: &frankenstein::Error) -> bool {
-    matches!(error, frankenstein::Error::Api(response) if matches!(response.error_code, 401 | 409))
+    matches!(error, frankenstein::Error::Api(response) if matches!(response.error_code, 401 | 404 | 409))
 }
 
 /// Why a call failed, and what to do about it.
@@ -349,7 +370,7 @@ fn explain(bot: &str, error: &frankenstein::Error) -> String {
     };
 
     match code {
-        Some(401) => format!(
+        Some(401 | 404) => format!(
             "Telegram rejected the `{bot}` bot's token ({description}). Check {}TOKEN.",
             env_prefix(bot)
         ),

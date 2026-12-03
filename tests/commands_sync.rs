@@ -66,6 +66,10 @@ fn blank_description(bot: &mut Bot) {
     bot.command("start", handler).description("   ");
 }
 
+fn no_bots() -> Application {
+    configure(TelegramServiceProvider::new()).create()
+}
+
 fn admin_commands(bot: &mut Bot) {
     bot.command("ban", handler).description("Ban someone");
 }
@@ -204,7 +208,21 @@ async fn a_blank_description_fails(app: Application) {
     app.command("telegram:commands:sync")
         .await
         .assert_exit_code(1)
-        .assert_error_output_contains("`start`");
+        .assert_error_output_contains("`start`")
+        .assert_error_output_contains("the description of `start` is blank")
+        .assert_error_output_missing("characters. Telegram wants");
+
+    telegram.assert_nothing_sent();
+}
+
+#[laravel::test(app = no_bots)]
+async fn all_with_no_bots_says_so(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.command("telegram:commands:sync --all")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("No Telegram bots are registered");
 
     telegram.assert_nothing_sent();
 }
