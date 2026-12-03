@@ -38,6 +38,7 @@ impl TelegramTestExt for Application {
             bot: "default".to_owned(),
             from: 1001,
             chat: None,
+            topic: None,
             allow_errors: false,
             kind: None,
         }
@@ -60,6 +61,7 @@ pub struct UpdateBuilder<'a> {
     bot: String,
     from: u64,
     chat: Option<i64>,
+    topic: Option<i32>,
     allow_errors: bool,
     kind: Option<Kind>,
 }
@@ -101,13 +103,24 @@ impl UpdateBuilder<'_> {
         self
     }
 
-    /// The saved `C` conversation of this builder's bot, sender and chat (outside forum topics), if one is active.
+    /// Sends the message in this forum topic of the chat, which becomes a forum supergroup.
+    pub fn topic(mut self, topic_id: i32) -> Self {
+        self.topic = Some(topic_id);
+        self
+    }
+
+    /// The saved `C` conversation of this builder's bot, sender, chat and forum topic, if one is active.
     ///
     /// # Panics
     ///
     /// Panics when another conversation is saved for them, or the saved state no longer fits `C`.
     pub async fn conversation<C: Conversation>(self) -> Option<C> {
-        let key = ConversationKey::new(&self.bot, self.chat.unwrap_or(self.from as i64), 0, self.from);
+        let key = ConversationKey::new(
+            &self.bot,
+            self.chat.unwrap_or(self.from as i64),
+            self.topic.unwrap_or(0),
+            self.from,
+        );
         let saved = store::load(&key).await.expect("the saved conversation should load")?;
 
         assert!(
@@ -132,10 +145,12 @@ impl UpdateBuilder<'_> {
     }
 }
 
-fn build(kind: &Kind, from: u64, chat: Option<i64>) -> Value {
+fn build(kind: &Kind, from: u64, chat: Option<i64>, topic: Option<i32>) -> Value {
     let user = json!({"id": from, "is_bot": false, "first_name": "Test"});
     let chat_id = chat.unwrap_or(from as i64);
-    let chat = if chat_id < 0 {
+    let chat = if topic.is_some() {
+        json!({"id": chat_id, "type": "supergroup", "title": "Test forum", "is_forum": true})
+    } else if chat_id < 0 {
         json!({"id": chat_id, "type": "group", "title": "Test group"})
     } else {
         json!({"id": chat_id, "type": "private", "first_name": "Test"})
@@ -167,6 +182,17 @@ fn build(kind: &Kind, from: u64, chat: Option<i64>) -> Value {
             json!([{"type": "bot_command", "offset": 0, "length": command.encode_utf16().count()}]);
     }
 
+    let message = match kind {
+        Kind::Text(_) => update.get_mut("message"),
+        Kind::Callback(_) => update.pointer_mut("/callback_query/message"),
+        Kind::Raw(_) => None,
+    };
+
+    if let (Some(topic), Some(message)) = (topic, message.and_then(Value::as_object_mut)) {
+        message.insert("is_topic_message".to_owned(), true.into());
+        message.insert("message_thread_id".to_owned(), topic.into());
+    }
+
     if let Some(object) = update.as_object_mut() {
         object
             .entry("update_id")
@@ -186,7 +212,7 @@ impl<'a> IntoFuture for UpdateBuilder<'a> {
                 "app.telegram() has no update to send. Call .text(..), .callback(..) or .update(..) before awaiting."
             );
         };
-        let update = build(kind, self.from, self.chat);
+        let update = build(kind, self.from, self.chat, self.topic);
         let config = self.app.config().section::<TelegramConfig>();
 
         let Some(bot) = config.bot(&self.bot) else {
@@ -259,7 +285,7 @@ mod tests {
     use super::*;
 
     fn parse(kind: Kind) -> (Value, Update) {
-        let value = build(&kind, 1001, None);
+        let value = build(&kind, 1001, None, None);
         let update = serde_json::from_value(value.clone()).expect("the update should deserialize");
 
         (value, update)
@@ -299,7 +325,7 @@ mod tests {
 
     #[test]
     fn callback_updates_deserialize_with_a_bot_message_in_the_chat() {
-        let value = build(&Kind::Callback("vote:yes".into()), 5, Some(77));
+        let value = build(&Kind::Callback("vote:yes".into()), 5, Some(77), None);
         let update: Update = serde_json::from_value(value).expect("the update should deserialize");
 
         let UpdateContent::CallbackQuery(query) = update.content else {
@@ -316,7 +342,7 @@ mod tests {
 
     #[test]
     fn negative_chat_ids_build_a_group_with_the_sender() {
-        let value = build(&Kind::Text("hi".into()), 5, Some(-100));
+        let value = build(&Kind::Text("hi".into()), 5, Some(-100), None);
         let update: Update = serde_json::from_value(value.clone()).expect("the update should deserialize");
 
         assert_eq!(value["message"]["chat"]["type"], "group");
@@ -328,11 +354,27 @@ mod tests {
     }
 
     #[test]
+    fn topics_mark_the_message_as_a_forum_topic_message() {
+        let value = build(&Kind::Text("hi".into()), 5, Some(-100), Some(7));
+        let update: Update = serde_json::from_value(value).expect("the update should deserialize");
+
+        let UpdateContent::Message(message) = update.content else {
+            panic!("expected a message");
+        };
+        assert_eq!(message.is_topic_message, Some(true));
+        assert_eq!(message.message_thread_id, Some(7));
+        assert_eq!(message.chat.is_forum, Some(true));
+    }
+
+    #[test]
     fn update_ids_increase_and_raw_ids_are_kept() {
-        let first = build(&Kind::Raw(json!({"x": 1})), 1, None);
-        let second = build(&Kind::Raw(json!({"x": 1})), 1, None);
+        let first = build(&Kind::Raw(json!({"x": 1})), 1, None, None);
+        let second = build(&Kind::Raw(json!({"x": 1})), 1, None, None);
 
         assert!(second["update_id"].as_u64() > first["update_id"].as_u64());
-        assert_eq!(build(&Kind::Raw(json!({"update_id": 99})), 1, None)["update_id"], 99);
+        assert_eq!(
+            build(&Kind::Raw(json!({"update_id": 99})), 1, None, None)["update_id"],
+            99
+        );
     }
 }

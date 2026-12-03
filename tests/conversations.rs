@@ -1,9 +1,13 @@
 mod common;
 
 use std::sync::Mutex;
+use std::time::Duration;
 
 use common::configure;
+use laravel::cache;
 use serde::{Deserialize, Serialize};
+use telegram_laravel::api::updates::UpdateContent;
+use telegram_laravel::testing::__conversation::{ConversationKey, Saved, load, save};
 use telegram_laravel::testing::prelude::*;
 use telegram_laravel::{Bot, Context, Conversation, Ended, Flow, Next, TelegramServiceProvider, start};
 
@@ -187,6 +191,43 @@ impl Conversation for Instant {
     }
 }
 
+#[derive(Default, Serialize, Deserialize)]
+struct Counter {
+    count: u32,
+}
+
+impl Conversation for Counter {
+    const NAME: &'static str = "counter";
+
+    async fn start(&mut self, _: Context) -> laravel::Result<Flow> {
+        Ok(Flow::Wait)
+    }
+
+    async fn handle(&mut self, _: Context) -> laravel::Result<Flow> {
+        let seen = self.count;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        self.count = seen + 1;
+
+        Ok(Flow::Wait)
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Brief;
+
+impl Conversation for Brief {
+    const NAME: &'static str = "brief";
+    const TIMEOUT: Duration = Duration::from_secs(60);
+
+    async fn start(&mut self, _: Context) -> laravel::Result<Flow> {
+        Ok(Flow::Wait)
+    }
+
+    async fn handle(&mut self, _: Context) -> laravel::Result<Flow> {
+        Ok(Flow::Wait)
+    }
+}
+
 #[derive(Clone)]
 struct Greeting(&'static str);
 
@@ -230,6 +271,24 @@ async fn quit(ctx: Context) -> laravel::Result<()> {
     ctx.reply("Bye.").await?;
 
     Ok(())
+}
+
+async fn crash(_: Context) -> laravel::Result<()> {
+    Err(laravel::abort_with(500, "the command broke"))
+}
+
+async fn record_update(ctx: Context) -> laravel::Result<()> {
+    let content = serde_json::to_value(&ctx.update().content)?;
+    let kind = content
+        .as_object()
+        .and_then(|object| object.keys().next().cloned())
+        .unwrap_or_default();
+
+    Calls::push(format!("update: {kind}")).await
+}
+
+fn is_channel_post(ctx: &Context) -> bool {
+    matches!(ctx.update().content, UpdateContent::ChannelPost(_))
 }
 
 async fn start_then_fail(ctx: Context) -> laravel::Result<()> {
@@ -284,7 +343,14 @@ fn routes(bot: &mut Bot) {
         .when(|ctx| ctx.text() == Some("quit"))
         .ends_conversation();
     bot.message(start_then_fail).when(|ctx| ctx.text() == Some("broken"));
+    bot.conversation::<Counter>();
+    bot.command("counter", start::<Counter>);
+    bot.conversation::<Brief>();
+    bot.command("brief", start::<Brief>);
+    bot.command("crash", crash);
     bot.message(route);
+    bot.update(start::<Signup>).when(is_channel_post);
+    bot.update(record_update);
 }
 
 fn gated_routes(bot: &mut Bot) {
@@ -590,10 +656,11 @@ async fn buttons_on_old_messages_reach_the_conversation(app: Application) {
 
 #[laravel::test(app = app)]
 async fn a_route_that_starts_then_fails_saves_nothing(app: Application) {
-    app.swap(Telegram::fake());
+    let telegram = app.swap(Telegram::fake());
 
     app.telegram().text("broken").allow_errors().await.assert_ok();
 
+    telegram.assert_sent("sendMessage", |p| p["text"] == "What would you like?");
     assert!(app.telegram().conversation::<Checkout>().await.is_none());
 }
 
@@ -633,10 +700,229 @@ async fn gate_middleware_doesnt_restart_its_own_conversation(app: Application) {
 }
 
 #[laravel::test(app = app)]
-#[should_panic(expected = "already handling this update")]
+#[should_panic(expected = "already handling this update, so it can't start again. Check ctx.conversation_active()")]
 async fn starting_the_running_conversation_explains(app: Application) {
     app.swap(Telegram::fake());
 
     app.telegram().text("/questionnaire").await;
     app.telegram().text("again").await;
+}
+
+#[laravel::test(app = app)]
+async fn a_failing_interrupting_command_still_ends_the_conversation(app: Application) {
+    app.swap(Telegram::fake());
+
+    app.telegram().text("/signup").await;
+    app.telegram().text("/crash").allow_errors().await.assert_ok();
+
+    assert_eq!(Calls::all().await, ["signup ended: Interrupted"]);
+    assert!(app.telegram().conversation::<Signup>().await.is_none());
+}
+
+#[laravel::test(app = app)]
+async fn updates_for_one_person_run_one_at_a_time(app: Application) {
+    app.swap(Telegram::fake());
+
+    app.telegram().text("/counter").await;
+    tokio::join!(app.telegram().text("one"), app.telegram().text("two"));
+
+    let counter = app
+        .telegram()
+        .conversation::<Counter>()
+        .await
+        .expect("counter is active");
+    assert_eq!(counter.count, 2);
+}
+
+#[laravel::test(app = app)]
+async fn a_held_lock_answers_503(app: Application) {
+    tokio::time::pause();
+    let telegram = app.swap(Telegram::fake());
+    let key = ConversationKey::new("default", 1001, 0, 1001);
+    let lock = cache::lock(&key.lock_name(), Duration::from_secs(30)).unwrap();
+    assert!(lock.acquire().await.unwrap());
+
+    let response = app.telegram().text("hi").allow_errors().await;
+
+    response.assert_status(503);
+    response.assert_header("x-telegram-laravel-error", "1");
+    assert!(telegram.sent("sendMessage").is_empty());
+}
+
+#[laravel::test(app = app)]
+async fn the_lock_is_released_after_a_failing_update(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/signup").await;
+    app.telegram().text("boom").allow_errors().await.assert_ok();
+    app.telegram().text("Dav").await.assert_ok();
+
+    assert_eq!(texts(&telegram).last().unwrap(), "How old are you?");
+}
+
+#[laravel::test(app = app)]
+async fn conversations_expire_after_their_timeout(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/signup").await;
+    app.travel(61.minutes());
+    app.telegram().text("hi").await;
+
+    assert_eq!(texts(&telegram).last().unwrap(), "route");
+    assert!(app.telegram().conversation::<Signup>().await.is_none());
+}
+
+#[laravel::test(app = app)]
+async fn each_answer_restarts_the_clock(app: Application) {
+    app.swap(Telegram::fake());
+
+    app.telegram().text("/signup").await;
+    app.travel(50.minutes());
+    app.telegram().text("Dav").await;
+    app.travel(50.minutes());
+
+    let signup = app.telegram().conversation::<Signup>().await.expect("signup is active");
+    assert_eq!(signup.step, SignupStep::Age);
+}
+
+#[laravel::test(app = app)]
+async fn passing_restarts_the_clock_too(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/open_questionnaire").await;
+    app.travel(50.minutes());
+    app.telegram().text("/help").await;
+    app.travel(50.minutes());
+
+    assert_eq!(texts(&telegram).last().unwrap(), "Help is here.");
+    assert!(app.telegram().conversation::<Questionnaire>().await.is_some());
+}
+
+#[laravel::test(app = app)]
+async fn custom_timeout_is_respected(app: Application) {
+    app.swap(Telegram::fake());
+
+    app.telegram().text("/brief").await;
+    app.travel(50.seconds());
+    assert!(app.telegram().conversation::<Brief>().await.is_some());
+
+    app.travel(11.seconds());
+    assert!(app.telegram().conversation::<Brief>().await.is_none());
+}
+
+fn own_key() -> ConversationKey {
+    ConversationKey::new("default", 1001, 0, 1001)
+}
+
+#[laravel::test(app = app)]
+async fn unknown_saved_conversation_is_dropped(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+    let saved = Saved {
+        name: "gone".to_owned(),
+        state: json!({}),
+    };
+    save(&own_key(), &saved, Duration::from_secs(60)).await.unwrap();
+
+    app.telegram().text("hi").await;
+
+    assert_eq!(texts(&telegram), ["route"]);
+    assert_eq!(load(&own_key()).await.unwrap(), None);
+}
+
+#[laravel::test(app = app)]
+async fn state_that_no_longer_fits_is_dropped(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+    let saved = Saved {
+        name: "signup".to_owned(),
+        state: json!({"unexpected": true}),
+    };
+    save(&own_key(), &saved, Duration::from_secs(60)).await.unwrap();
+
+    app.telegram().text("hi").await;
+
+    assert_eq!(texts(&telegram), ["route"]);
+    assert_eq!(load(&own_key()).await.unwrap(), None);
+    assert!(Calls::all().await.is_empty(), "ended ran: {:?}", Calls::all().await);
+}
+
+#[laravel::test(app = app)]
+async fn edits_and_member_updates_skip_conversations(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+    let user = json!({"id": 1001, "is_bot": false, "first_name": "Test"});
+    let bot = json!({"id": 999, "is_bot": true, "first_name": "Bot"});
+    let chat = json!({"id": 1001, "type": "private", "first_name": "Test"});
+
+    app.telegram().text("/signup").await;
+    app.telegram()
+        .update(json!({"edited_message": {
+            "message_id": 1, "date": 1700000000, "edit_date": 1700000001,
+            "chat": chat, "from": user, "text": "Dav",
+        }}))
+        .await;
+    app.telegram()
+        .update(json!({"my_chat_member": {
+            "chat": chat, "from": user, "date": 1700000000,
+            "old_chat_member": {"status": "member", "user": bot},
+            "new_chat_member": {"status": "kicked", "user": bot, "until_date": 0},
+        }}))
+        .await;
+
+    assert_eq!(Calls::all().await, ["update: edited_message", "update: my_chat_member"]);
+    assert_eq!(texts(&telegram), ["What's your name?"]);
+    let signup = app.telegram().conversation::<Signup>().await.expect("signup is active");
+    assert_eq!(signup.step, SignupStep::Name);
+    assert_eq!(signup.name, "");
+}
+
+#[laravel::test(app = app)]
+async fn forum_topics_have_separate_conversations(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().chat(-100).from(1).topic(7).text("/signup").await;
+    app.telegram().chat(-100).from(1).topic(9).text("/signup").await;
+    app.telegram().chat(-100).from(1).topic(7).text("Dav").await;
+
+    telegram.assert_sent("sendMessage", |p| {
+        p["text"] == "How old are you?" && p["message_thread_id"] == 7
+    });
+    telegram.assert_sent("sendMessage", |p| {
+        p["text"] == "What's your name?" && p["message_thread_id"] == 9
+    });
+    let in_seven = app
+        .telegram()
+        .chat(-100)
+        .from(1)
+        .topic(7)
+        .conversation::<Signup>()
+        .await;
+    assert_eq!(in_seven.expect("signup is active in topic 7").step, SignupStep::Age);
+    let in_nine = app
+        .telegram()
+        .chat(-100)
+        .from(1)
+        .topic(9)
+        .conversation::<Signup>()
+        .await;
+    assert_eq!(in_nine.expect("signup is active in topic 9").step, SignupStep::Name);
+    assert!(
+        app.telegram()
+            .chat(-100)
+            .from(1)
+            .conversation::<Signup>()
+            .await
+            .is_none()
+    );
+}
+
+#[laravel::test(app = app)]
+#[should_panic(expected = "(`channel_post`) can't start a conversation")]
+async fn updates_without_a_sender_skip_conversations(app: Application) {
+    app.swap(Telegram::fake());
+
+    app.telegram()
+        .update(json!({"channel_post": {
+            "message_id": 1, "date": 1700000000,
+            "chat": {"id": -200, "type": "channel", "title": "News"}, "text": "hello",
+        }}))
+        .await;
 }

@@ -1,14 +1,21 @@
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use laravel::cache::{self, LockTimeout};
 use serde_json::Value;
 
-use super::registry::StepError;
 use super::store::{self, ConversationKey, Saved};
 use super::{Ended, Flow, Intent, Registered};
 use crate::Context;
 use crate::handler::ErasedHandler;
 use crate::router::{Bot, Match};
 use crate::webhook::run_guarded;
+
+/// How long one update may hold the person's lock: the route timeout.
+const LOCK_TTL: Duration = Duration::from_secs(30);
+
+/// How long an update waits for the person's lock before the webhook asks Telegram to resend it.
+const LOCK_WAIT: Duration = Duration::from_secs(25);
 
 /// The conversation the person behind an update is in, with its saved state.
 struct Active<'a> {
@@ -17,15 +24,31 @@ struct Active<'a> {
 }
 
 /// Hands an update to the person's active conversation, or to the bot's routes when they have none.
+///
+/// Updates from one person run one at a time, so each sees the state the previous one saved.
 pub(crate) async fn handle_update(bot: &Bot, ctx: Context, username: Option<&str>) -> laravel::Result<()> {
     let Some(key) = ConversationKey::for_update(&ctx) else {
         return route(bot, ctx, username).await;
     };
 
-    let Some(active) = load(bot, &key).await? else {
+    cache::lock(&key.lock_name(), LOCK_TTL)?
+        .block(LOCK_WAIT)
+        .get(|| converse(bot, ctx, username, &key))
+        .await
+}
+
+/// Whether `error` is an update giving up on waiting for the person's lock.
+pub(crate) fn is_busy(error: &laravel::Error) -> bool {
+    error
+        .downcast_ref::<LockTimeout>()
+        .is_some_and(|timeout| timeout.name().starts_with(store::PREFIX))
+}
+
+async fn converse(bot: &Bot, ctx: Context, username: Option<&str>, key: &ConversationKey) -> laravel::Result<()> {
+    let Some(active) = load(bot, key).await? else {
         route(bot, ctx.clone(), username).await?;
 
-        return apply(&ctx, &key, None, None).await;
+        return apply(&ctx, key, None, None).await;
     };
 
     let matched = if active.registered.captures_everything {
@@ -36,10 +59,10 @@ pub(crate) async fn handle_update(bot: &Bot, ctx: Context, username: Option<&str
 
     if let Some(matched) = matched.as_ref().filter(|matched| matched.interrupts) {
         end(active, &ctx, Ended::Interrupted).await?;
-        store::delete(&key).await?;
+        store::delete(key).await?;
         run(matched, ctx.clone()).await?;
 
-        return apply(&ctx, &key, None, None).await;
+        return apply(&ctx, key, None, None).await;
     }
 
     match step(&active, &ctx).await? {
@@ -51,18 +74,44 @@ pub(crate) async fn handle_update(bot: &Bot, ctx: Context, username: Option<&str
                 None => route(bot, ctx.clone(), username).await?,
             }
 
-            apply(&ctx, &key, Some(active), None).await
+            let kept = Some((Flow::Wait, active.state.clone()));
+
+            apply(&ctx, key, Some(active), kept).await
         }
-        flow => apply(&ctx, &key, Some(active), flow).await,
+        flow => apply(&ctx, key, Some(active), flow).await,
     }
 }
 
+/// The person's active conversation, dropping saved state the bot can no longer run.
 async fn load<'a>(bot: &'a Bot, key: &ConversationKey) -> laravel::Result<Option<Active<'a>>> {
     let Some(saved) = store::load(key).await? else {
         return Ok(None);
     };
 
-    Ok(bot.registered(&saved.name).map(|registered| Active {
+    let Some(registered) = bot.registered(&saved.name) else {
+        tracing::warn!(
+            bot = key.bot(),
+            conversation = saved.name,
+            "Dropping a saved Telegram conversation that isn't registered on the bot; register it with bot.conversation::<..>() if it should continue"
+        );
+        store::delete(key).await?;
+
+        return Ok(None);
+    };
+
+    if let Err(error) = registered.runtime.fits(&saved.state) {
+        tracing::warn!(
+            bot = key.bot(),
+            conversation = saved.name,
+            error = %error,
+            "Dropping a saved Telegram conversation whose state no longer matches its fields; add #[serde(default)] to fields added since it was saved to keep such state"
+        );
+        store::delete(key).await?;
+
+        return Ok(None);
+    }
+
+    Ok(Some(Active {
         registered,
         state: saved.state,
     }))
@@ -100,7 +149,7 @@ async fn step(active: &Active<'_>, ctx: &Context) -> laravel::Result<Option<(Flo
             let (runtime, state, outcome) = (runtime.clone(), state.clone(), outcome.clone());
 
             Box::pin(async move {
-                let result = runtime.handle(ctx, state).await.map_err(StepError::into_error)?;
+                let result = runtime.handle(ctx, state).await?;
                 *outcome.lock().unwrap() = Some(result);
 
                 Ok(())
@@ -123,7 +172,7 @@ async fn end(active: Active<'_>, ctx: &Context, reason: Ended) -> laravel::Resul
     let handler: ErasedHandler = Arc::new(move |ctx| {
         let (runtime, state) = (runtime.clone(), state.clone());
 
-        Box::pin(async move { runtime.ended(ctx, state, reason).await.map_err(StepError::into_error) })
+        Box::pin(async move { runtime.ended(ctx, state, reason).await })
     });
 
     run_guarded(&active.registered.middleware, handler, ctx.clone()).await

@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::Context;
 
-pub(crate) use dispatch::handle_update;
+pub(crate) use dispatch::{handle_update, is_busy};
 pub(crate) use registry::Registered;
 #[doc(hidden)]
 pub use store::{ConversationKey, Saved};

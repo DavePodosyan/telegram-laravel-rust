@@ -6,6 +6,9 @@ use serde_json::Value;
 
 use crate::Context;
 
+/// The start of every conversation's cache key and lock name.
+pub(crate) const PREFIX: &str = "telegram:conversation:";
+
 /// Who a conversation belongs to: one person in one chat (and forum topic) of one bot.
 #[doc(hidden)]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,10 +47,14 @@ impl ConversationKey {
         Some(Self::new(ctx.bot_name(), chat_id, ctx.topic_id().unwrap_or(0), user_id))
     }
 
+    pub(crate) fn bot(&self) -> &str {
+        &self.bot
+    }
+
     #[doc(hidden)]
     pub fn cache_key(&self) -> String {
         format!(
-            "telegram:conversation:{}:{}:{}:{}",
+            "{PREFIX}{}:{}:{}:{}",
             self.bot, self.chat_id, self.topic_id, self.user_id
         )
     }

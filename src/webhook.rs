@@ -9,7 +9,7 @@ use laravel::prelude::{Inject, IntoResponse, Params, Request, Response, StatusCo
 use serde_json::Value;
 
 use crate::config::TelegramConfig;
-use crate::conversation::handle_update;
+use crate::conversation::{handle_update, is_busy};
 use crate::handler::run_chain;
 use crate::router::{Bot, addressed_username};
 use crate::{Context, Telegram};
@@ -24,7 +24,8 @@ pub(crate) struct Routers(pub HashMap<String, Arc<Bot>>);
 /// Receives Telegram's updates for one bot.
 ///
 /// A failing handler still answers `200`, because Telegram resends every update it doesn't get a
-/// `2xx` for. Under the fake it answers `500` instead, so tests see the error.
+/// `2xx` for. Under the fake it answers `500` instead, so tests see the error. An update that
+/// waited too long for the same person's previous update answers `503`, so Telegram resends it.
 pub async fn webhook(
     Params(bot): Params<String>,
     telegram: Inject<Telegram>,
@@ -73,6 +74,21 @@ pub async fn webhook(
 
     match handle_update(routes, ctx, username.as_deref()).await {
         Ok(()) => ok(),
+        Err(error) if is_busy(&error) => {
+            tracing::warn!(
+                bot,
+                update_id,
+                "The person's previous Telegram update is still being handled; answering 503 so Telegram resends this one"
+            );
+
+            let busy = StatusCode::SERVICE_UNAVAILABLE;
+
+            Ok(if telegram.is_fake() {
+                IntoResponse::into_response((busy, [(ERROR_HEADER, "1")], error.to_string()))
+            } else {
+                IntoResponse::into_response(busy)
+            })
+        }
         Err(error) if telegram.is_fake() && request.header(ALLOW_ERRORS_HEADER) != Some("1") => {
             Ok(IntoResponse::into_response((
                 StatusCode::INTERNAL_SERVER_ERROR,
