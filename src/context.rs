@@ -11,6 +11,7 @@ use crate::callback_data::{self, CallbackData};
 use crate::client::Client;
 use crate::conversation::{ConversationKey, Intent, store};
 use crate::edit::EditBuilder;
+use crate::files::FileRef;
 use crate::payments::routes::invoice_payload;
 use crate::payments::{InvoiceBuilder, Payload, decode_payload};
 use crate::reply::{AnswerCallbackBuilder, ReplyBuilder};
@@ -81,6 +82,17 @@ impl Context {
             UpdateContent::Message(message) => Some(message),
             _ => None,
         }
+    }
+
+    /// The file the message carries, such as its document or photo (the largest size).
+    pub fn file(&self) -> Option<FileRef> {
+        FileRef::of(self.message()?)
+    }
+
+    /// Downloads the file with `file_id`, such as [`ctx.file()`](Self::file)'s `id`, up to the Bot
+    /// API's 20 MB limit.
+    pub async fn download(&self, file_id: &str) -> laravel::Result<Vec<u8>> {
+        self.0.client.download(file_id).await
     }
 
     /// The message's text, or its caption when it has none.

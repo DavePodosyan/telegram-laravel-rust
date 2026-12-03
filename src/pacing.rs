@@ -268,6 +268,10 @@ impl PacedTransport {
 
 #[async_trait]
 impl Transport for PacedTransport {
+    async fn download(&self, bot: &str, file_path: &str) -> Result<Vec<u8>, frankenstein::Error> {
+        self.inner.download(bot, file_path).await
+    }
+
     async fn call(&self, bot: &str, call: Call) -> Result<Value, frankenstein::Error> {
         let own = Budget::default();
         let chat = Chat::of(&call.params);

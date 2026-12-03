@@ -202,6 +202,8 @@ pub(crate) struct FakeState {
     messages: Mutex<Vec<SentMessage>>,
     /// Updates waiting for a bot's `getUpdates`, by bot.
     queued: Mutex<Vec<(String, Value)>>,
+    /// The files `Telegram::file` registered, by file id.
+    files: Mutex<HashMap<String, Vec<u8>>>,
     /// The waits of the paced fake, in order.
     waits: Mutex<Vec<Duration>>,
 }
@@ -431,6 +433,28 @@ impl FakeState {
         }
     }
 
+    fn file_info(&self, params: &Value) -> Result<Value, frankenstein::Error> {
+        let id = params["file_id"].as_str().unwrap_or_default();
+        let files = self.files.lock().unwrap();
+
+        match files.get(id) {
+            Some(bytes) => Ok(json!({
+                "file_id": id,
+                "file_unique_id": format!("unique-{id}"),
+                "file_size": bytes.len(),
+                "file_path": format!("{FILE_PATH_PREFIX}{id}"),
+            })),
+            None => Err(refusal(400, "Bad Request: invalid file_id")),
+        }
+    }
+
+    fn file_bytes(&self, file_path: &str) -> Result<Vec<u8>, frankenstein::Error> {
+        file_path
+            .strip_prefix(FILE_PATH_PREFIX)
+            .and_then(|id| self.files.lock().unwrap().get(id).cloned())
+            .ok_or_else(|| refusal(404, "Telegram couldn't serve the file (HTTP 404)."))
+    }
+
     fn result(&self, bot: &str, call: &Call) -> Result<Value, frankenstein::Error> {
         let method = call.method.as_str();
 
@@ -452,6 +476,7 @@ impl FakeState {
 
         match method {
             "getUpdates" => return Ok(self.updates(bot, &call.params)),
+            "getFile" => return self.file_info(&call.params),
             "getWebhookInfo" => {
                 return Ok(json!({ "url": "", "has_custom_certificate": false, "pending_update_count": 0 }));
             }
@@ -683,12 +708,27 @@ fn to_value<T: serde::Serialize>(value: &T) -> Value {
     serde_json::to_value(value).expect("frankenstein types serialize")
 }
 
+const FILE_PATH_PREFIX: &str = "files/";
+
+fn refusal(code: u64, description: &str) -> frankenstein::Error {
+    frankenstein::Error::Api(ErrorResponse {
+        ok: false,
+        description: description.to_owned(),
+        error_code: code,
+        parameters: None,
+    })
+}
+
 struct FakeTransport {
     state: Arc<FakeState>,
 }
 
 #[async_trait]
 impl Transport for FakeTransport {
+    async fn download(&self, _bot: &str, file_path: &str) -> Result<Vec<u8>, frankenstein::Error> {
+        self.state.file_bytes(file_path)
+    }
+
     async fn call(&self, bot: &str, call: Call) -> Result<Value, frankenstein::Error> {
         if !call.internal {
             self.state.record(bot, &call);
@@ -798,6 +838,18 @@ impl Telegram {
 
         state.failures.lock().unwrap().retain(|(_, failed), _| failed != method);
         state.responses.lock().unwrap().insert(method.to_owned(), result);
+    }
+
+    /// Registers a file for `getFile` and downloads: `file_id` now resolves to `bytes`. Other ids
+    /// fail as Telegram's unknown ones do.
+    ///
+    /// # Panics
+    ///
+    /// Panics when this isn't the fake.
+    pub fn file(&self, file_id: &str, bytes: impl Into<Vec<u8>>) {
+        let state = require_fake(&self.fake, "Telegram::file() needs");
+
+        state.files.lock().unwrap().insert(file_id.to_owned(), bytes.into());
     }
 
     /// Makes every bot's calls to `method` fail as Telegram would, with `code` and `description`,

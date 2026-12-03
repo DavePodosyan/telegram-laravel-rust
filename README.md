@@ -78,6 +78,7 @@ Its `/burst` command sends 40 messages from a queued job chain, so it only works
 - [Menus](docs/menus.md): messages whose text and buttons change in place as the person taps
 - [Conversations](docs/conversations.md): multi-step exchanges that wait for the person's answers
 - [Payments](docs/payments.md): Telegram Stars invoices, checking before the charge, delivering and refunds
+- [Files](docs/files.md): finding and downloading what people send
 - [Sending messages](docs/sending.md): the `Telegram` service outside handlers, errors and pacing
 - [Running a bot](docs/running.md): polling, the webhook and command menu commands, and flood limits
 - [Multiple bots](docs/multiple-bots.md)

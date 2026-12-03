@@ -5,7 +5,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use frankenstein::AsyncTelegramApi;
 use frankenstein::client_reqwest::Bot as ReqwestBot;
-use frankenstein::methods::{CreateInvoiceLinkParams, RefundStarPaymentParams};
+use frankenstein::methods::{CreateInvoiceLinkParams, GetFileParams, RefundStarPaymentParams};
 use frankenstein::response::{ErrorResponse, MethodResponse};
 use frankenstein::types::{BotFullInfo, ChatId};
 use laravel::rate_limit::TooManyAttempts;
@@ -20,6 +20,9 @@ use crate::pacing::{self, Chat};
 use crate::payments::invoice::{STARS, price};
 use crate::payments::{InvoiceBuilder, Payload, encode_payload};
 use crate::testing::fake::FakeState;
+
+/// The largest file the Bot API lets a bot download.
+const DOWNLOAD_LIMIT: u64 = 20 * 1024 * 1024;
 
 /// One Bot API request on its way to Telegram.
 #[derive(Clone)]
@@ -37,16 +40,23 @@ pub(crate) struct Call {
 #[async_trait]
 pub(crate) trait Transport: Send + Sync {
     async fn call(&self, bot: &str, call: Call) -> Result<Value, frankenstein::Error>;
+
+    /// The bytes of the file at `file_path`, as `getFile` returned it.
+    async fn download(&self, bot: &str, file_path: &str) -> Result<Vec<u8>, frankenstein::Error>;
 }
 
 pub(crate) struct HttpTransport {
     bot: ReqwestBot,
+    /// Where files are served, `https://api.telegram.org/file/bot<token>`. It holds the token, so
+    /// it stays out of every error.
+    file_url: String,
 }
 
 impl HttpTransport {
     pub(crate) fn new(token: &str) -> Self {
         Self {
             bot: ReqwestBot::new(token),
+            file_url: format!("https://api.telegram.org/file/bot{token}"),
         }
     }
 }
@@ -72,6 +82,35 @@ impl Transport for HttpTransport {
             error => error,
         })
     }
+
+    async fn download(&self, _bot: &str, file_path: &str) -> Result<Vec<u8>, frankenstein::Error> {
+        let url = format!("{}/{file_path}", self.file_url);
+
+        let response = self
+            .bot
+            .client
+            .get(url)
+            .send()
+            .await
+            .map_err(|error| frankenstein::Error::HttpReqwest(error.without_url()))?;
+        let status = response.status();
+
+        if !status.is_success() {
+            return Err(frankenstein::Error::Api(ErrorResponse {
+                ok: false,
+                description: format!("Telegram couldn't serve the file (HTTP {}).", status.as_u16()),
+                error_code: status.as_u16().into(),
+                parameters: None,
+            }));
+        }
+
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|error| frankenstein::Error::HttpReqwest(error.without_url()))?;
+
+        Ok(bytes.to_vec())
+    }
 }
 
 /// Fails every call with `description`, for bots that can't be reached.
@@ -88,6 +127,10 @@ impl UnavailableTransport {
 #[async_trait]
 impl Transport for UnavailableTransport {
     async fn call(&self, _bot: &str, _call: Call) -> Result<Value, frankenstein::Error> {
+        Err(api_error(&self.description))
+    }
+
+    async fn download(&self, _bot: &str, _file_path: &str) -> Result<Vec<u8>, frankenstein::Error> {
         Err(api_error(&self.description))
     }
 }
@@ -281,6 +324,36 @@ impl Client {
         Ok(())
     }
 
+    /// Downloads the file with `file_id`: Telegram's `getFile`, then the bytes.
+    ///
+    /// The Bot API serves files up to 20 MB, and a larger one fails before any download.
+    pub async fn download(&self, file_id: &str) -> laravel::Result<Vec<u8>> {
+        let file = self
+            .get_file(&GetFileParams::builder().file_id(file_id).build())
+            .await
+            .map_err(into_laravel)?
+            .result;
+
+        if let Some(size) = file.file_size.filter(|size| *size > DOWNLOAD_LIMIT) {
+            return Err(laravel::abort_with(
+                413,
+                format!(
+                    "The Telegram file `{file_id}` is {} MB, over the Bot API's 20 MB download limit.",
+                    size.div_ceil(1024 * 1024),
+                ),
+            ));
+        }
+
+        let path = file.file_path.ok_or_else(|| {
+            laravel::abort_with(
+                500,
+                format!("Telegram returned no download path for the file `{file_id}`."),
+            )
+        })?;
+
+        self.transport.download(&self.bot, &path).await.map_err(into_laravel)
+    }
+
     async fn fetch_username(&self) -> laravel::Result<String> {
         let call = Call {
             method: "getMe".to_owned(),
@@ -402,6 +475,7 @@ mod tests {
     async fn network_errors_leave_out_the_token() {
         let transport = HttpTransport {
             bot: ReqwestBot::new_url(format!("http://127.0.0.1:1/bot{TOKEN}")),
+            file_url: format!("http://127.0.0.1:1/file/bot{TOKEN}"),
         };
         let call = Call {
             method: "getMe".to_owned(),
@@ -412,6 +486,21 @@ mod tests {
         };
 
         let error = transport.call("default", call).await.unwrap_err();
+
+        assert!(matches!(error, frankenstein::Error::HttpReqwest(_)));
+        assert!(!error.to_string().contains(TOKEN), "{error}");
+        assert!(!format!("{error:?}").contains(TOKEN), "{error:?}");
+        assert!(!laravel::Error::from(error).to_string().contains(TOKEN));
+    }
+
+    #[tokio::test]
+    async fn download_errors_leave_out_the_token() {
+        let transport = HttpTransport {
+            bot: ReqwestBot::new_url(format!("http://127.0.0.1:1/bot{TOKEN}")),
+            file_url: format!("http://127.0.0.1:1/file/bot{TOKEN}"),
+        };
+
+        let error = transport.download("default", "photos/file_1.jpg").await.unwrap_err();
 
         assert!(matches!(error, frankenstein::Error::HttpReqwest(_)));
         assert!(!error.to_string().contains(TOKEN), "{error}");
