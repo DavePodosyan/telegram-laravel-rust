@@ -82,6 +82,25 @@ use serde::de::DeserializeOwned;
 /// assert_eq!(data, "vote:7:Yes");
 /// # Ok::<(), laravel::Error>(())
 /// ```
+///
+/// A handler whose second parameter isn't button data doesn't compile:
+///
+/// ```compile_fail,E0277
+/// use telegram_laravel::prelude::*;
+///
+/// struct Db;
+///
+/// async fn vote(_: Context, _: Inject<Db>) {}
+///
+/// fn routes(bot: &mut Bot) {
+///     bot.callback_data(vote);
+/// }
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` isn't typed button data",
+    label = "not a `CallbackData` type",
+    note = "a `bot.callback_data(..)` handler takes the button's value as its second parameter, right after `Context`; that type derives `Serialize`/`Deserialize` and implements `CallbackData`"
+)]
 pub trait CallbackData: Serialize + DeserializeOwned + Send + Sync + 'static {
     /// Starts every button's data and tells this type's buttons apart from others on the bot.
     /// Keep it short, non-empty and free of `:`.
@@ -125,7 +144,7 @@ pub(crate) const CALLBACK: Kind = Kind {
     look_up: "put an id in the button and look the details up when it's pressed.",
     limit: 64,
     over_limit: "Shorten the prefix and values, or store the details and put their id in the button.",
-    routing: "Route it with bot.callback_data(..) for {type}, which only passes data with that prefix.",
+    routing: "Route it with a `bot.callback_data(..)` route whose handler takes a `{type}`, which only passes data with that prefix.",
     stale: "Buttons made before the type changed stop decoding when a variant is renamed, or a field is removed, reordered or retyped; add new fields at the end with #[serde(default)].",
 };
 
@@ -135,7 +154,7 @@ pub(crate) const PAYLOAD: Kind = Kind {
     look_up: "put an id in the payload and look the details up when it comes back.",
     limit: 128,
     over_limit: "Store the details and put their id in the payload.",
-    routing: "Route it with bot.pre_checkout(..), bot.paid(..) or bot.refunded(..) for {type}, which only pass payloads with that prefix and hand the handler the decoded value, or read it with ctx.payload::<{type}>().",
+    routing: "Route it with a `bot.pre_checkout(..)`, `bot.paid(..)` or `bot.refunded(..)` route whose handler takes a `{type}`, which only pass payloads with that prefix, or read it with ctx.payload::<{type}>().",
     stale: "Invoices sent before the type changed stop decoding when a variant is renamed, or a field is removed, reordered or retyped; add new fields at the end with #[serde(default)].",
 };
 

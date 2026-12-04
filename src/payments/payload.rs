@@ -26,6 +26,25 @@ use crate::callback_data::{PAYLOAD, decode_with, encode_with};
 /// assert_eq!(encode_payload(&Order::Credits(5))?, "order:Credits:5");
 /// # Ok::<(), laravel::Error>(())
 /// ```
+///
+/// A handler whose second parameter isn't a payload doesn't compile:
+///
+/// ```compile_fail,E0277
+/// use telegram_laravel::prelude::*;
+///
+/// struct Db;
+///
+/// async fn paid(_: Context, _: Inject<Db>) {}
+///
+/// fn routes(bot: &mut Bot) {
+///     bot.paid(paid);
+/// }
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` isn't a typed invoice payload",
+    label = "not a `Payload` type",
+    note = "a `bot.pre_checkout(..)`, `bot.paid(..)` or `bot.refunded(..)` handler takes the invoice payload as its second parameter, right after `Context`; that type derives `Serialize`/`Deserialize` and implements `Payload`"
+)]
 pub trait Payload: Serialize + DeserializeOwned + Send + Sync + 'static {
     /// Starts every payload of this type and tells it apart from other payloads on the bot.
     /// Keep it short, non-empty and free of `:`.
