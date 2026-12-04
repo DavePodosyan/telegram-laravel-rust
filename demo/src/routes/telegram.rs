@@ -2,7 +2,7 @@ use telegram_laravel::FileKind;
 use telegram_laravel::prelude::*;
 
 use crate::telegram::{
-    burst::burst, commands, files, middleware::remember_user, settings::Settings, shop, survey::Survey,
+    burst::burst, commands, files, inline, middleware::remember_user, settings::Settings, shop, survey::Survey,
 };
 
 pub fn routes(bot: &mut Bot) {
@@ -19,6 +19,8 @@ pub fn routes(bot: &mut Bot) {
         .description("Change your settings");
     bot.command("survey", start::<Survey>)
         .description("Answer two questions");
+    bot.command("photo", files::photo).description("Send a captioned photo");
+    bot.command("menu", commands::menu).description("Show a reply keyboard");
     bot.command("burst", burst)
         .description("Send 40 messages, paced to Telegram's limits");
     bot.command("buy", shop::buy).description("Buy a test item for 1 Star");
@@ -26,6 +28,11 @@ pub fn routes(bot: &mut Bot) {
         .description("Refund your last purchase");
     bot.command("paysupport", shop::paysupport)
         .description("Help with a purchase");
+    bot.text("⚙️ Settings", open::<Settings>);
+    bot.text("❓ Help", commands::help);
+    bot.text("Hide", commands::hide_menu);
+    bot.membership(commands::membership);
+    bot.inline_query(inline::search);
     bot.pre_checkout(shop::approve);
     bot.paid(shop::paid);
     bot.message(files::received).when(|ctx| {

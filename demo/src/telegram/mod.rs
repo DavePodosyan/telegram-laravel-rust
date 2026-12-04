@@ -2,6 +2,7 @@ pub mod burst;
 pub mod commands;
 pub mod files;
 pub mod greeter;
+pub mod inline;
 pub mod middleware;
 pub mod settings;
 pub mod shop;

@@ -28,6 +28,7 @@ The script needs `sh` and `python3`. Without them, the docs are the `docs/` dire
 | Conversations: multi-step exchanges, gates, interruptions | `conversations.md` |
 | Telegram Stars invoices, pre-checkout, delivery, refunds | `payments.md` |
 | Finding and downloading files people send | `files.md` |
+| Answering `@yourbot query`, chosen inline results | `inline-mode.md` |
 | The `Telegram` service outside handlers, errors, pacing | `sending.md` |
 | Polling, the webhook, console commands, flood limits, duplicate updates | `running.md` |
 | More than one bot | `multiple-bots.md` |
@@ -192,7 +193,43 @@ match ctx.reply("Your order shipped").await {
 
 **Payments.** Only Telegram Stars. Implement `Payload` for what is sold (with its own `Payload::PREFIX`), send it with `ctx.invoice(title, description, &payload, stars)`, check it with `bot.pre_checkout(check)` (return `Err(decline("Sold out"))` to refuse), and deliver it with `bot.paid(deliver)`; both handlers take the decoded payload after `Context`. Grant only in the `paid` route, keyed on `ctx.payment()?.telegram_payment_charge_id` so a resent update can't grant twice. Register `/paysupport`.
 
-**Files.** `ctx.file()` returns `Option<FileRef>`: the file in a message (the largest photo size), or `None` when there is none. Then `ctx.download(&file.id)` fetches its bytes, up to Telegram's 20 MB. Store them with the framework's storage.
+**Files.** `ctx.file()` returns `Option<FileRef>`: the file in a message (the largest photo size), or `None` when there is none. Then `ctx.download(&file.id)` fetches its bytes, up to Telegram's 20 MB. Store them with the framework's storage. To send one, `ctx.reply_photo(file)` (also `reply_document`, `reply_video`, `reply_audio`, `reply_voice`, `reply_animation`) takes a `&str` or `String` that is a file id or URL, or a `&Path` or `PathBuf` that uploads from disk, and chains `.caption(..)`, `.html()`, `.keyboard(..)` and `.silent()`. Outside a handler, the same sends are `photo`, `document` and the rest on a client (`sending.md`).
+
+```rust
+ctx.reply_photo("https://example.com/cat.jpg").caption("A cat").await?;
+```
+
+**Reply keyboards.** `ReplyKeyboard` replaces the person's own keyboard, and pressing a button sends its label as a message. Route the label with `bot.text("⚙️ Settings", handler)`, an exact match on the trimmed text that ends a conversation. Take the keyboard away with `ReplyKeyboard::remove()`.
+
+```rust
+let keyboard = ReplyKeyboard::new().row(["⚙️ Settings", "❓ Help"]).resize();
+ctx.reply("What next?").keyboard(keyboard).await?;
+ctx.reply("Done").keyboard(ReplyKeyboard::remove()).await?;
+```
+
+**Membership.** `bot.membership(handler)` hears that the bot was blocked, unblocked, added to or removed from a chat. The handler takes a `Membership` after `Context`; keep a `_` arm, and never reply to `Membership::Blocked`.
+
+```rust
+pub async fn membership(ctx: Context, change: Membership) -> laravel::Result<()> {
+    match change {
+        Membership::Blocked => tracing::info!("blocked by {}", ctx.chat_id()?),
+        _ => {}
+    }
+
+    Ok(())
+}
+```
+
+**Inline mode.** `bot.inline_query(handler)` answers `@yourbot query`: read the text with `ctx.inline_query()` and answer with `ctx.answer_inline(results)`, which takes `InlineResult`s and `.cache_time(..)`, `.personal()` and `.next_offset(..)`. Inline updates have no chat, so `ctx.reply` doesn't work there. Turn inline mode on in BotFather (`inline-mode.md`).
+
+```rust
+pub async fn search(ctx: Context) -> laravel::Result<()> {
+    let query = ctx.inline_query().unwrap_or_default();
+    let result = InlineResult::article("1", query, query).description("Tap to send");
+
+    ctx.answer_inline([result]).cache_time(60).await
+}
+```
 
 **Configuration.** The token and secrets come from `.env` (`TELEGRAM_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`; `TELEGRAM_<NAME>_*` for named bots). Handlers can't take `Section<T>` arguments; read app settings with `laravel::config().section::<T>()`.
 
@@ -214,8 +251,8 @@ async fn start_greets_the_user(app: Application) {
 ```
 
 - Swap the fake in first, with `app.swap(Telegram::fake())`, and keep the handle.
-- `app.telegram()` builds an update: `.text("/start")`, `.tap(value)` for a typed button or menu action, `.callback("raw")`, `.pre_checkout(payload, stars)`, `.successful_payment(payload, stars)`, `.update(json!({ .. }))`. `.from(42)`, `.chat(-100)` and `.bot("admin")` change who and where.
-- Assert with `assert_sent(method, check)`, `assert_sent_times`, `assert_not_sent`, `assert_nothing_sent`, and `assert_approved` / `assert_declined` for payments. Methods are Bot API names: `sendMessage`, `editMessageText`.
+- `app.telegram()` builds an update: `.text("/start")`, `.tap(value)` for a typed button or menu action, `.callback("raw")`, `.pre_checkout(payload, stars)`, `.successful_payment(payload, stars)`, `.membership(Membership::Blocked)`, `.inline_query("cats")`, `.update(json!({ .. }))`. `.from(42)`, `.chat(-100)` and `.bot("admin")` change who and where.
+- Assert with `assert_sent(method, check)`, `assert_sent_times`, `assert_not_sent`, `assert_nothing_sent`, and `assert_approved` / `assert_declined` for payments, and `assert_answered_inline(|p| ..)` / `assert_not_answered_inline()` for inline answers. Methods are Bot API names: `sendMessage`, `editMessageText`.
 - Read saved state with `app.telegram().conversation::<C>().await` and `app.telegram().menu::<M>().await`.
 - Make Telegram fail with `telegram.fail("sendMessage", 403, "Forbidden: bot was blocked by the user")`, give a file's bytes with `telegram.file(id, bytes)`, and move time with `app.travel(61.minutes())`.
 - A handler error fails the test with its message; add `.allow_errors()` to assert on the failure instead. A tapped button gets an automatic `answerCallbackQuery`, which counts as a sent call.

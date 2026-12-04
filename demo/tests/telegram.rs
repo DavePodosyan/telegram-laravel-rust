@@ -4,6 +4,7 @@ use app::telegram::settings::{Lang, Settings, SettingsAction};
 use app::telegram::shop::Purchase;
 use laravel::queue;
 use laravel::rate_limit::TooManyAttempts;
+use telegram_laravel::prelude::Membership;
 use telegram_laravel::testing::prelude::*;
 
 #[laravel::test]
@@ -415,4 +416,82 @@ async fn photo_is_downloaded(app: Application) {
         .await;
 
     telegram.assert_sent("sendMessage", |p| p["text"] == "Got a photo of 5 bytes.");
+}
+
+#[laravel::test]
+async fn photo_is_sent_with_a_caption(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/photo").await;
+
+    telegram.assert_sent("sendPhoto", |p| {
+        p["chat_id"] == 1001
+            && p["photo"].as_str().is_some_and(|url| url.starts_with("https://"))
+            && p["caption"] == "A cat, from Wikimedia Commons."
+    });
+}
+
+#[laravel::test]
+async fn menu_offers_a_reply_keyboard(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/menu").await;
+
+    telegram.assert_sent("sendMessage", |p| {
+        let keyboard = &p["reply_markup"]["keyboard"];
+
+        keyboard[0][0]["text"] == "⚙️ Settings"
+            && keyboard[0][1]["text"] == "❓ Help"
+            && keyboard[1][0]["text"] == "Hide"
+    });
+}
+
+#[laravel::test]
+async fn settings_button_opens_the_settings_menu(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("⚙️ Settings").await;
+
+    telegram.assert_sent("sendMessage", |p| p["text"] == "Language: English\nNotifications: off");
+    assert!(app.telegram().menu::<Settings>().await.is_some());
+}
+
+#[laravel::test]
+async fn help_button_shows_the_help_text(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("❓ Help").await;
+
+    assert!(last_text(&telegram).starts_with("Commands:"));
+}
+
+#[laravel::test]
+async fn hide_button_removes_the_keyboard(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("Hide").await;
+
+    telegram.assert_sent("sendMessage", |p| p["reply_markup"]["remove_keyboard"] == true);
+}
+
+#[laravel::test]
+async fn blocking_the_bot_is_not_answered(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().membership(Membership::Blocked).await;
+
+    telegram.assert_nothing_sent();
+}
+
+#[laravel::test]
+async fn inline_queries_get_two_articles_that_echo_the_query(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().inline_query("Hello").await;
+
+    telegram.assert_answered_inline(|p| {
+        p["results"].as_array().is_some_and(|results| results.len() == 2)
+            && p["results"][0]["title"] == "HELLO"
+            && p["results"][1]["input_message_content"]["message_text"] == "hello"
+    });
 }
