@@ -4,7 +4,6 @@ use app::telegram::settings::{Lang, Settings, SettingsAction};
 use app::telegram::shop::Purchase;
 use laravel::queue;
 use laravel::rate_limit::TooManyAttempts;
-use telegram_laravel::prelude::Membership;
 use telegram_laravel::testing::prelude::*;
 
 #[laravel::test]
@@ -481,6 +480,15 @@ async fn blocking_the_bot_is_not_answered(app: Application) {
     app.telegram().membership(Membership::Blocked).await;
 
     telegram.assert_nothing_sent();
+}
+
+#[laravel::test]
+async fn an_empty_inline_query_gets_no_results(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().inline_query("").await;
+
+    telegram.assert_answered_inline(|p| p["results"].as_array().is_some_and(|r| r.is_empty()));
 }
 
 #[laravel::test]

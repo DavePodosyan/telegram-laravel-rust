@@ -4,19 +4,21 @@ use common::configure;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
-use std::path::Path;
+use std::path::PathBuf;
 
 use telegram_laravel::testing::TelegramTestExt;
 use telegram_laravel::{Bot, Button, Context, Keyboard, Telegram, TelegramServiceProvider};
 
 async fn photo_by_url(ctx: Context) -> laravel::Result<()> {
-    ctx.reply_photo("https://example.com/cat.jpg").await?;
+    let url = String::from("https://example.com/cat.jpg");
+    ctx.reply_photo(&url).await?;
 
     Ok(())
 }
 
 async fn report(ctx: Context) -> laravel::Result<()> {
-    ctx.reply_document(Path::new("report.pdf"))
+    let path = PathBuf::from("report.pdf");
+    ctx.reply_document(&path)
         .caption("Report")
         .html()
         .keyboard(Keyboard::new().row([Button::raw("Open", "open")]))

@@ -242,6 +242,12 @@ impl From<&str> for KeyButton {
     }
 }
 
+impl From<&String> for KeyButton {
+    fn from(text: &String) -> Self {
+        Self::text(text)
+    }
+}
+
 impl From<String> for KeyButton {
     fn from(text: String) -> Self {
         Self::text(text)

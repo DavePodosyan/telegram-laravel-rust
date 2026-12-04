@@ -210,7 +210,7 @@ async fn simulated_updates_need_the_fake(app: Application) {
 
 #[laravel::test(app = app)]
 #[should_panic(
-    expected = "Call .text(..), .callback(..), .tap(..), .pre_checkout(..), .successful_payment(..), .refunded_payment(..) or .update(..) before awaiting."
+    expected = "Call .text(..), .callback(..), .tap(..), .pre_checkout(..), .successful_payment(..), .refunded_payment(..), .membership(..), .inline_query(..), .chosen_inline_result(..) or .update(..) before awaiting."
 )]
 async fn simulated_updates_need_content(app: Application) {
     app.swap(Telegram::fake());

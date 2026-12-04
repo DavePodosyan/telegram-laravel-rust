@@ -70,6 +70,11 @@ pub async fn limit(ctx: Context) -> laravel::Result<()> {
 | `ctx.chat_id()` | `laravel::Result<i64>`, the chat the update happened in (see below) |
 | `ctx.bot_name()` | `&str`, the bot that received the update, such as `"default"` |
 | `ctx.reply(text)` | a reply builder (below) |
+| `ctx.reply_photo(file)` | a builder that sends a file to the update's chat. `reply_document`, `reply_video`, `reply_audio`, `reply_voice` and `reply_animation` do the same. See [sending](sending.md). |
+| `ctx.inline_query()` | `Option<&str>`, the text of an inline query. See [inline mode](inline-mode.md). |
+| `ctx.inline_offset()` | `Option<&str>`, the offset Telegram sends when a person scrolls to the end of the results |
+| `ctx.chosen_inline_result()` | `Option<&ChosenInlineResult>`, the result a person picked |
+| `ctx.answer_inline(results)` | a builder for `answerInlineQuery` |
 | `ctx.answer_callback()` | a builder for `answerCallbackQuery`, for the current callback query |
 | `ctx.edit(text)` | a builder that edits the message whose button was tapped. See [buttons](buttons.md#editing-the-tapped-message). |
 | `ctx.open(menu)` | sends a [menu](menus.md) and saves its state |
@@ -100,7 +105,7 @@ ctx.reply("<b>Card added</b>").html().keyboard(markup).silent().await?;
 | `.silent()` | sends without a notification sound |
 | `.no_preview()` | disables the link preview |
 
-`.keyboard(...)` takes a [`Keyboard`](buttons.md#keyboards), the short way to build inline buttons, or an `InlineKeyboardMarkup`, `ReplyKeyboardMarkup`, `ReplyKeyboardRemove`, `ForceReply` or `ReplyMarkup` directly, without wrapping, through the `IntoReplyMarkup` trait:
+`.keyboard(...)` takes a [`Keyboard`](buttons.md#keyboards), the short way to build inline buttons, a `ReplyKeyboard` (see [buttons](buttons.md)), or an `InlineKeyboardMarkup`, `ReplyKeyboardMarkup`, `ReplyKeyboardRemove`, `ForceReply` or `ReplyMarkup` directly, without wrapping, through the `IntoReplyMarkup` trait:
 
 ```rust
 use telegram_laravel::api::types::{InlineKeyboardButton, InlineKeyboardMarkup};

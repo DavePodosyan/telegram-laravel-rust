@@ -10,7 +10,7 @@ pub mod prelude {
     pub use serde_json::json;
 
     pub use super::{SentCall, TelegramTestExt};
-    pub use crate::Telegram;
+    pub use crate::{Membership, Telegram};
 }
 
 use std::sync::LazyLock;

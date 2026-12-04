@@ -39,6 +39,18 @@ impl From<&Path> for Media {
     }
 }
 
+impl From<&String> for Media {
+    fn from(id_or_url: &String) -> Self {
+        Self::from(id_or_url.as_str())
+    }
+}
+
+impl From<&PathBuf> for Media {
+    fn from(path: &PathBuf) -> Self {
+        Self::from(path.as_path())
+    }
+}
+
 impl From<PathBuf> for Media {
     fn from(path: PathBuf) -> Self {
         Self(FileUpload::from(path))
@@ -108,6 +120,7 @@ impl MediaBuilder {
         }
     }
 
+    /// Sets the caption shown under the file.
     pub fn caption(mut self, caption: impl Into<String>) -> Self {
         self.caption = Some(caption.into());
         self

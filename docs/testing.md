@@ -41,7 +41,7 @@ Awaiting panics, instead of sending anything, in three cases:
 | `pre_checkout(payload, stars)` | A pre-checkout query for an invoice carrying this [payload](payments.md). |
 | `successful_payment(payload, stars)` | A message with a `successful_payment` whose charge id is `charge-<update_id>`. |
 | `refunded_payment(payload, stars)` | A message with a `refunded_payment` whose charge id is `charge-<update_id>`. |
-| `membership(Membership::Blocked)` | A `my_chat_member` update about the bot. `Blocked` and `Unblocked` happen in the sender's private chat; `Added`, `Removed` and `Changed` in the group `-1001000000001`, or the `.chat(..)` you set. See [the bot's membership](routing.md#the-bots-membership). |
+| `membership(Membership::Blocked)` | A `my_chat_member` update about the bot. `Blocked` and `Unblocked` are for private chats: with `.chat(<group id>)` or `.topic(..)` they map to the group cases (`Removed`, say). `Added`, `Removed` and `Changed` in the group `-1001000000001`, or the `.chat(..)` you set. See [the bot's membership](routing.md#the-bots-membership). |
 | `inline_query("cats")` | An inline query with this text, from the sender. See [inline mode](inline-mode.md#testing). |
 | `offset("10")` | The offset of the inline query. Defaults to empty, the first page. |
 | `chosen_inline_result("a1", "cats")` | The sender picked the result `a1` after typing `cats`. |

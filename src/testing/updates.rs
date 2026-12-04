@@ -185,7 +185,9 @@ impl UpdateBuilder<'_> {
 
     /// Sends a `my_chat_member` update for `change` to the bot, from the sender.
     ///
-    /// `Blocked` and `Unblocked` happen in the sender's private chat; `Added`, `Removed` and
+    /// `Blocked` and `Unblocked` are for private chats: combined with [`chat`](Self::chat) set to a
+    /// group, or with [`topic`](Self::topic), the update maps to the group cases (`Blocked` to
+    /// `Removed`, say). `Blocked` and `Unblocked` happen in the sender's private chat; `Added`, `Removed` and
     /// `Changed` in a group, as the group's `-1001000000001` unless [`chat`](Self::chat) picks one.
     pub fn membership(mut self, change: Membership) -> Self {
         self.kind = Some(Kind::Membership(change));
@@ -479,7 +481,7 @@ impl UpdateBuilder<'_> {
     fn prepare<'t>(&self, telegram: &'t Telegram, action: &str) -> (&'t FakeState, Value) {
         let Some(kind) = &self.kind else {
             panic!(
-                "app.telegram() has no update to send. Call .text(..), .callback(..), .tap(..), .pre_checkout(..), .successful_payment(..), .refunded_payment(..) or .update(..) before {action}."
+                "app.telegram() has no update to send. Call .text(..), .callback(..), .tap(..), .pre_checkout(..), .successful_payment(..), .refunded_payment(..), .membership(..), .inline_query(..), .chosen_inline_result(..) or .update(..) before {action}."
             );
         };
         let config = self.app.config().section::<TelegramConfig>();

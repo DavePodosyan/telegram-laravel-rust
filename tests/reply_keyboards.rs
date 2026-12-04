@@ -9,13 +9,9 @@ use telegram_laravel::{
 };
 
 async fn menu(ctx: Context) -> laravel::Result<()> {
+    let labels = ["⚙️ Settings".to_string(), "❓ Help".to_string()];
     ctx.reply("Menu")
-        .keyboard(
-            ReplyKeyboard::new()
-                .row(["⚙️ Settings", "❓ Help"])
-                .resize()
-                .placeholder("Pick"),
-        )
+        .keyboard(ReplyKeyboard::new().row(labels.iter()).resize().placeholder("Pick"))
         .await?;
 
     Ok(())

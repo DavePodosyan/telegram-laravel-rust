@@ -130,7 +130,7 @@ While a conversation is active, that person's updates in that chat and topic go 
 
 A conversation gives way to the bot's commands, as in most bot frameworks:
 
-- If the update matches a `command`, `callback` or `callback_data` route, the conversation ends and the route runs. The conversation's `ended` hook runs first, with `Ended::Interrupted`.
+- If the update matches a `command`, `text`, `callback` or `callback_data` route, the conversation ends and the route runs. The conversation's `ended` hook runs first, with `Ended::Interrupted`.
 - `message`, `update` and fallback routes never interrupt. The conversation gets those updates, whether or not one of those routes matches.
 - A route marked `ends_conversation()` interrupts like a command does.
 
@@ -244,7 +244,7 @@ bot.command("start", commands::start);
 | Reason | When |
 | --- | --- |
 | `Flow::End` | The step finished. `ended` doesn't run. |
-| `Ended::Interrupted` | A command, callback, `callback_data` or `ends_conversation()` route took over. |
+| `Ended::Interrupted` | A command, text, callback, `callback_data` or `ends_conversation()` route took over. |
 | `Ended::Cancelled` | A handler called `ctx.end_conversation()`. |
 | `Ended::Replaced` | Another conversation started for the same person. |
 

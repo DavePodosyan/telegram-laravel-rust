@@ -76,7 +76,7 @@ pub async fn hide_menu(ctx: Context) -> laravel::Result<()> {
 
 /// Logs when the bot is blocked, unblocked, added to or removed from a chat.
 pub async fn membership(ctx: Context, change: Membership) -> laravel::Result<()> {
-    tracing::info!(chat = ?ctx.chat_id(), ?change, "Bot membership changed");
+    tracing::info!(chat = ctx.chat_id()?, ?change, "Bot membership changed");
 
     Ok(())
 }

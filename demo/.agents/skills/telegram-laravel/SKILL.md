@@ -225,6 +225,11 @@ pub async fn membership(ctx: Context, change: Membership) -> laravel::Result<()>
 ```rust
 pub async fn search(ctx: Context) -> laravel::Result<()> {
     let query = ctx.inline_query().unwrap_or_default();
+
+    if query.is_empty() {
+        return ctx.answer_inline(Vec::<InlineResult>::new()).await;
+    }
+
     let result = InlineResult::article("1", query, query).description("Tap to send");
 
     ctx.answer_inline([result]).cache_time(60).await

@@ -20,6 +20,11 @@ pub fn routes(bot: &mut Bot) {
 
 async fn search(ctx: Context) -> laravel::Result<()> {
     let query = ctx.inline_query().unwrap_or_default();
+
+    if query.is_empty() {
+        return ctx.answer_inline(Vec::<InlineResult>::new()).await;
+    }
+
     let results = articles::matching(query).await?.into_iter().map(|article| {
         InlineResult::article(article.id.to_string(), article.title, article.summary)
             .description("Tap to send")
@@ -29,7 +34,7 @@ async fn search(ctx: Context) -> laravel::Result<()> {
 }
 ```
 
-`ctx.inline_query()` is the text after `@yourbot`, empty when the person hasn't typed yet. `ctx.answer_inline(..)` takes any iterator of results and answers when awaited. Answer within a few seconds: the answer is sent at once, skipping the pacing waits and 429 retries a normal call gets, because it is worthless late.
+`ctx.inline_query()` is the text after `@yourbot`, empty when the person hasn't typed yet. Answer an empty query with no results, as above: Telegram rejects articles with an empty title or message text. `ctx.answer_inline(..)` takes any iterator of results and answers when awaited. Answer within a few seconds: the answer is sent at once, skipping the pacing waits and 429 retries a normal call gets, because it is worthless late.
 
 | Answer option | Effect |
 | --- | --- |

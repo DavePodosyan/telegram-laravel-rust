@@ -23,7 +23,7 @@ pub fn routes(bot: &mut Bot) {
 }
 ```
 
-`telegram_laravel::prelude` brings in `Bot`, `Context`, `Next`, `Telegram` and `Inject`, along with the types for [buttons](buttons.md), [menus](menus.md) and [conversations](conversations.md).
+`telegram_laravel::prelude` brings in `Bot`, `Context`, `Next`, `Telegram` and `Inject`, along with `ReplyKeyboard`, `KeyButton`, `Membership`, `InlineResult` and the types for [buttons](buttons.md), [menus](menus.md) and [conversations](conversations.md).
 
 ## Routes
 
@@ -80,7 +80,7 @@ pub async fn remember_user(ctx: Context, next: Next) -> laravel::Result<()> {
 }
 ```
 
-A fallback with no condition also sees updates that aren't messages, such as the `my_chat_member` update Telegram sends when a user blocks the bot. Replying to that one fails with "Forbidden: bot was blocked by the user". Limit a fallback that replies to messages:
+A fallback with no condition also sees updates that aren't messages, such as the `my_chat_member` update Telegram sends when a user blocks the bot (only when the bot has no `bot.membership(..)` route, see [the bot's membership](#the-bots-membership); likewise inline queries reach it only without a `bot.inline_query(..)` route). Replying to that one fails with "Forbidden: bot was blocked by the user". Limit a fallback that replies to messages:
 
 ```rust
 bot.fallback(commands::help).when(|ctx| ctx.message().is_some());
