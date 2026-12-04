@@ -42,10 +42,8 @@ jobs:
             - name: Test the package
               run: cargo test -p telegram-laravel
 
-            # The demo's SQLite test databases can report "database is locked" on CI runners when
-            # its tests start in parallel; run them one at a time until that's fixed upstream.
             - name: Test the demo
-              run: cargo test -p demo -- --test-threads=1
+              run: cargo test -p demo
 
     frontend:
         name: Frontend
