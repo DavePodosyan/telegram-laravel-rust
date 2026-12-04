@@ -331,6 +331,27 @@ impl FakeState {
         }
     }
 
+    fn assert_answered_inline(&self, bot: Option<&str>, matches: impl Fn(&Value) -> bool) {
+        if !self
+            .calls(bot, "answerInlineQuery")
+            .iter()
+            .any(|call| matches(&call.params))
+        {
+            self.fail(
+                bot,
+                "to answer an inline query matching the check, but it didn't.".to_owned(),
+            );
+        }
+    }
+
+    fn assert_not_answered_inline(&self, bot: Option<&str>) {
+        let answered = self.calls(bot, "answerInlineQuery").len();
+
+        if answered > 0 {
+            self.fail(bot, format!("to answer no inline query, but it answered {answered}."));
+        }
+    }
+
     /// The params of every `answerPreCheckoutQuery`.
     fn answers(&self, bot: Option<&str>) -> impl Iterator<Item = Value> {
         self.calls(bot, "answerPreCheckoutQuery")
@@ -977,6 +998,25 @@ impl Telegram {
     pub fn assert_declined(&self, reason: &str) {
         require_fake(&self.fake, "Telegram assertions need").assert_declined(None, reason);
     }
+
+    /// Asserts that some bot answered an inline query with params `matches` accepts: the
+    /// `answerInlineQuery` params, such as `inline_query_id`, `results` and `next_offset`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when no answer matches, listing every call made. Also panics when this isn't the fake.
+    pub fn assert_answered_inline(&self, matches: impl Fn(&Value) -> bool) {
+        require_fake(&self.fake, "Telegram assertions need").assert_answered_inline(None, matches);
+    }
+
+    /// Asserts that no bot answered an inline query.
+    ///
+    /// # Panics
+    ///
+    /// Panics when one was answered, listing every call made. Also panics when this isn't the fake.
+    pub fn assert_not_answered_inline(&self) {
+        require_fake(&self.fake, "Telegram assertions need").assert_not_answered_inline(None);
+    }
 }
 
 impl Client {
@@ -1076,6 +1116,24 @@ impl Client {
     /// Panics when it didn't, listing this bot's calls. Also panics when this isn't the fake.
     pub fn assert_declined(&self, reason: &str) {
         self.fake_state().assert_declined(Some(self.bot_name()), reason);
+    }
+
+    /// Asserts that this bot answered an inline query with params `matches` accepts.
+    ///
+    /// # Panics
+    ///
+    /// Panics when it didn't, listing this bot's calls. Also panics when this isn't the fake.
+    pub fn assert_answered_inline(&self, matches: impl Fn(&Value) -> bool) {
+        self.fake_state().assert_answered_inline(Some(self.bot_name()), matches);
+    }
+
+    /// Asserts that this bot answered no inline query.
+    ///
+    /// # Panics
+    ///
+    /// Panics when it did, listing this bot's calls. Also panics when this isn't the fake.
+    pub fn assert_not_answered_inline(&self) {
+        self.fake_state().assert_not_answered_inline(Some(self.bot_name()));
     }
 
     fn fake_state(&self) -> &FakeState {

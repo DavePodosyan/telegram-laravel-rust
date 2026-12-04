@@ -38,8 +38,10 @@ pub fn routes(bot: &mut Bot) {
 | `bot.paid(h)`, where `h` takes an `Order` | a message with a `successful_payment` whose payload decodes as an `Order` |
 | `bot.refunded(h)`, where `h` takes an `Order` | a message with a `refunded_payment` whose payload decodes as an `Order` |
 | `bot.membership(h)`, where `h` takes a `Membership` | a `my_chat_member` update: the bot was blocked, unblocked, added to or removed from a chat. See [the bot's membership](#the-bots-membership). |
-| `bot.update(h)` | an update of any kind, except pre-checkout queries, payment messages, and `my_chat_member` updates when the bot has a membership route |
-| `bot.fallback(h)` | an update no other route matched, except pre-checkout queries, payment messages, and `my_chat_member` updates when the bot has a membership route |
+| `bot.inline_query(h)` | an inline query: someone typing `@yourbot text` in any chat. See [inline mode](inline-mode.md). |
+| `bot.chosen_inline_result(h)` | a person picking one of the bot's inline results. See [inline mode](inline-mode.md#chosen-results). |
+| `bot.update(h)` | an update of any kind, except pre-checkout queries, payment messages, and `my_chat_member` updates, inline queries and chosen inline results when the bot has a route for them |
+| `bot.fallback(h)` | an update no other route matched, except pre-checkout queries, payment messages, and `my_chat_member` updates, inline queries and chosen inline results when the bot has a route for them |
 
 Pre-checkout queries and payment messages only ever reach the payment routes, before menus and conversations. See [where payment updates go](payments.md#where-payment-updates-go).
 

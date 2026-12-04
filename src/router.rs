@@ -25,6 +25,7 @@ pub struct Bot {
     prefixes: HashMap<&'static str, String>,
     payments: Vec<Route>,
     memberships: Vec<Route>,
+    inlines: Vec<Route>,
     /// The payload type each payment route kind uses a prefix for.
     payload_prefixes: HashMap<(Payment, &'static str), String>,
 }
@@ -46,6 +47,8 @@ enum Kind {
     },
     Update,
     Membership,
+    InlineQuery,
+    ChosenInlineResult,
     Payment {
         payment: Payment,
         prefix: &'static str,
@@ -114,6 +117,7 @@ impl Bot {
             prefixes: HashMap::new(),
             payments: Vec::new(),
             memberships: Vec::new(),
+            inlines: Vec::new(),
             payload_prefixes: HashMap::new(),
         }
     }
@@ -317,6 +321,45 @@ impl Bot {
         &mut self.memberships[last]
     }
 
+    /// Runs `handler` for an inline query: someone typing `@yourbot something` in any chat.
+    /// Answer it with [`ctx.answer_inline(..)`](Context::answer_inline).
+    ///
+    /// Once a bot has an inline query route, inline queries reach only its inline query routes,
+    /// before menus and conversations: `update` routes and the fallback no longer see them, and
+    /// one no route matches gets no answer. A bot without one keeps them going to `update` routes
+    /// and the fallback. `.ends_conversation()` and `.description(..)` have no effect on it.
+    pub fn inline_query<H, A>(&mut self, handler: H) -> &mut Route
+    where
+        H: Handler<A>,
+    {
+        self.add_inline(Kind::InlineQuery, handler)
+    }
+
+    /// Runs `handler` when a person picks one of the bot's inline results. Read the pick with
+    /// [`ctx.chosen_inline_result()`](Context::chosen_inline_result).
+    ///
+    /// Telegram sends these only after you enable inline feedback with BotFather's
+    /// `/setinlinefeedback`. Once a bot has such a route, chosen results reach only its chosen
+    /// result routes, the way inline queries reach inline query routes.
+    pub fn chosen_inline_result<H, A>(&mut self, handler: H) -> &mut Route
+    where
+        H: Handler<A>,
+    {
+        self.add_inline(Kind::ChosenInlineResult, handler)
+    }
+
+    fn add_inline<H, A>(&mut self, kind: Kind, handler: H) -> &mut Route
+    where
+        H: Handler<A>,
+    {
+        let route = self.route(kind, handler);
+        self.inlines.push(route);
+
+        let last = self.inlines.len() - 1;
+
+        &mut self.inlines[last]
+    }
+
     /// Runs `handler` for an update of any kind.
     pub fn update<H, A>(&mut self, handler: H) -> &mut Route
     where
@@ -444,6 +487,7 @@ impl Bot {
             && self.menus.is_empty()
             && self.payments.is_empty()
             && self.memberships.is_empty()
+            && self.inlines.is_empty()
     }
 
     /// The commands `telegram:commands:sync` puts in the bot's menu: every command route with a
@@ -496,6 +540,19 @@ impl Bot {
         self.memberships
             .iter()
             .find_map(|route| route.matches(ctx, None, false))
+    }
+
+    /// Whether the bot has a route for this kind of inline update (`chosen` picks chosen results
+    /// over inline queries), which takes them from `update` routes and the fallback.
+    pub(crate) fn has_inline_routes(&self, chosen: bool) -> bool {
+        self.inlines
+            .iter()
+            .any(|route| matches!(route.kind, Kind::ChosenInlineResult) == chosen)
+    }
+
+    /// The first inline query or chosen result route, in registration order, that matches the update.
+    pub(crate) fn find_inline(&self, ctx: &Context) -> Option<Match> {
+        self.inlines.iter().find_map(|route| route.matches(ctx, None, false))
     }
 
     /// Whether a `pre_checkout` or `paid` route claims the invoice payload's prefix but none of
@@ -627,6 +684,16 @@ impl Route {
             Kind::Update => (None, None),
             Kind::Membership => {
                 membership::of(ctx)?;
+
+                (None, None)
+            }
+            Kind::InlineQuery => {
+                ctx.inline_query()?;
+
+                (None, None)
+            }
+            Kind::ChosenInlineResult => {
+                ctx.chosen_inline_result()?;
 
                 (None, None)
             }

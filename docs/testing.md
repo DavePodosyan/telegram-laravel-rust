@@ -42,6 +42,9 @@ Awaiting panics, instead of sending anything, in three cases:
 | `successful_payment(payload, stars)` | A message with a `successful_payment` whose charge id is `charge-<update_id>`. |
 | `refunded_payment(payload, stars)` | A message with a `refunded_payment` whose charge id is `charge-<update_id>`. |
 | `membership(Membership::Blocked)` | A `my_chat_member` update about the bot. `Blocked` and `Unblocked` happen in the sender's private chat; `Added`, `Removed` and `Changed` in the group `-1001000000001`, or the `.chat(..)` you set. See [the bot's membership](routing.md#the-bots-membership). |
+| `inline_query("cats")` | An inline query with this text, from the sender. See [inline mode](inline-mode.md#testing). |
+| `offset("10")` | The offset of the inline query. Defaults to empty, the first page. |
+| `chosen_inline_result("a1", "cats")` | The sender picked the result `a1` after typing `cats`. |
 | `update(json!({ ... }))` | Sends this update as is. An `update_id` is added when it has none. |
 | `from(42)` | The sender's user id. Defaults to `1001`. |
 | `chat(-100)` | The chat id. Defaults to the sender's id. A negative id is a group the sender writes in. |
@@ -83,6 +86,8 @@ Under the fake, a bot's username is `<bot>_test_bot`, such as `default_test_bot`
 | `assert_nothing_sent()` | No call was made. |
 | `assert_approved()` | A pre-checkout query was approved. See [payments](payments.md#testing). |
 | `assert_declined(reason)` | A pre-checkout query was declined with this reason. |
+| `assert_answered_inline(\|params\| ..)` | Some `answerInlineQuery` had params the closure accepts. See [inline mode](inline-mode.md#testing). |
+| `assert_not_answered_inline()` | No inline query was answered. |
 | `sent(method)` | Returns the `Vec<SentCall>` for `method`, each with `bot`, `method` and `params`. |
 
 The `check` receives the call's params as a `&serde_json::Value`, so compare with `p["chat_id"] == 42`. Methods are the Bot API names, in camel case: `sendMessage`, `answerCallbackQuery`.

@@ -38,7 +38,8 @@ pub trait TelegramTestExt {
     /// Finish it with [`text`](UpdateBuilder::text), [`callback`](UpdateBuilder::callback),
     /// [`tap`](UpdateBuilder::tap), [`pre_checkout`](UpdateBuilder::pre_checkout),
     /// [`successful_payment`](UpdateBuilder::successful_payment),
-    /// [`refunded_payment`](UpdateBuilder::refunded_payment), [`membership`](UpdateBuilder::membership) or [`update`](UpdateBuilder::update),
+    /// [`refunded_payment`](UpdateBuilder::refunded_payment), [`membership`](UpdateBuilder::membership),
+    /// [`inline_query`](UpdateBuilder::inline_query), [`chosen_inline_result`](UpdateBuilder::chosen_inline_result) or [`update`](UpdateBuilder::update),
     /// then `.await` it.
     fn telegram(&self) -> UpdateBuilder<'_>;
 }
@@ -54,6 +55,7 @@ impl TelegramTestExt for Application {
             allow_errors: false,
             kind: None,
             update_id: None,
+            offset: None,
         }
     }
 }
@@ -66,6 +68,8 @@ enum Kind {
     Paid { payload: String, stars: u32 },
     Refunded { payload: String, stars: u32 },
     Membership(Membership),
+    InlineQuery(String),
+    ChosenInlineResult { id: String, query: String },
     Raw(Value),
 }
 
@@ -100,6 +104,7 @@ pub struct UpdateBuilder<'a> {
     allow_errors: bool,
     kind: Option<Kind>,
     update_id: Option<i64>,
+    offset: Option<String>,
 }
 
 impl UpdateBuilder<'_> {
@@ -184,6 +189,30 @@ impl UpdateBuilder<'_> {
     /// `Changed` in a group, as the group's `-1001000000001` unless [`chat`](Self::chat) picks one.
     pub fn membership(mut self, change: Membership) -> Self {
         self.kind = Some(Kind::Membership(change));
+        self
+    }
+
+    /// Sends an inline query with this text, as if the sender typed `@yourbot <query>`.
+    /// Pair it with [`offset`](Self::offset) to ask for a later page.
+    pub fn inline_query(mut self, query: &str) -> Self {
+        self.kind = Some(Kind::InlineQuery(query.to_owned()));
+        self
+    }
+
+    /// Sets the offset of an [`inline_query`](Self::inline_query), as Telegram sends it when the
+    /// person scrolls to the end of the results. The default is empty, the first page.
+    pub fn offset(mut self, offset: &str) -> Self {
+        self.offset = Some(offset.to_owned());
+        self
+    }
+
+    /// Sends a chosen inline result update: the sender picked the result `result_id`, while the
+    /// inline query was `query`.
+    pub fn chosen_inline_result(mut self, result_id: &str, query: &str) -> Self {
+        self.kind = Some(Kind::ChosenInlineResult {
+            id: result_id.to_owned(),
+            query: query.to_owned(),
+        });
         self
     }
 
@@ -345,6 +374,12 @@ fn build(kind: &Kind, from: u64, chat: Option<i64>, topic: Option<i32>, tapped: 
                 "new_chat_member": member_of(new, &bot),
             }})
         }
+        Kind::InlineQuery(query) => json!({"inline_query": {
+            "id": "1", "from": user, "query": query, "offset": "",
+        }}),
+        Kind::ChosenInlineResult { id, query } => json!({"chosen_inline_result": {
+            "result_id": id, "from": user, "query": query,
+        }}),
         Kind::Raw(update) => update.clone(),
     };
 
@@ -360,7 +395,11 @@ fn build(kind: &Kind, from: u64, chat: Option<i64>, topic: Option<i32>, tapped: 
     let message = match kind {
         Kind::Text(_) | Kind::Paid { .. } | Kind::Refunded { .. } => update.get_mut("message"),
         Kind::Callback(_) | Kind::Tap(_) => update.pointer_mut("/callback_query/message"),
-        Kind::PreCheckout { .. } | Kind::Membership(_) | Kind::Raw(_) => None,
+        Kind::PreCheckout { .. }
+        | Kind::Membership(_)
+        | Kind::InlineQuery(_)
+        | Kind::ChosenInlineResult { .. }
+        | Kind::Raw(_) => None,
     };
 
     if let (Some(topic), Some(message)) = (topic, message.and_then(Value::as_object_mut)) {
@@ -469,6 +508,10 @@ impl UpdateBuilder<'_> {
             _ => None,
         };
         let mut update = build(kind, self.from, self.chat, self.topic, tapped.as_ref());
+
+        if let (Some(offset), Some(query)) = (&self.offset, update.get_mut("inline_query")) {
+            query["offset"] = offset.clone().into();
+        }
 
         if let Some(id) = self.update_id {
             update["update_id"] = id.into();

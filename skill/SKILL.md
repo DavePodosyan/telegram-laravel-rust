@@ -28,6 +28,7 @@ The script needs `sh` and `python3`. Without them, the docs are the `docs/` dire
 | Conversations: multi-step exchanges, gates, interruptions | `conversations.md` |
 | Telegram Stars invoices, pre-checkout, delivery, refunds | `payments.md` |
 | Finding and downloading files people send | `files.md` |
+| Answering `@yourbot query`, chosen inline results | `inline-mode.md` |
 | The `Telegram` service outside handlers, errors, pacing | `sending.md` |
 | Polling, the webhook, console commands, flood limits, duplicate updates | `running.md` |
 | More than one bot | `multiple-bots.md` |

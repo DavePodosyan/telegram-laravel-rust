@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use frankenstein::inline_mode::{ChosenInlineResult, InlineQueryResult};
 use frankenstein::payments::SuccessfulPayment;
 use frankenstein::types::{ChatId, MaybeInaccessibleMessage, Message, User};
 use frankenstein::updates::{Update, UpdateContent};
@@ -12,6 +13,7 @@ use crate::client::Client;
 use crate::conversation::{ConversationKey, Intent, store};
 use crate::edit::EditBuilder;
 use crate::files::FileRef;
+use crate::inline::InlineAnswerBuilder;
 use crate::media::{Media, MediaBuilder, MediaKind};
 use crate::membership;
 use crate::payments::routes::invoice_payload;
@@ -143,6 +145,41 @@ impl Context {
     /// Fails with a hint when the update isn't a `my_chat_member` update.
     pub(crate) fn membership(&self) -> laravel::Result<Membership> {
         membership::of(self).ok_or_else(|| self.missing("isn't a my_chat_member update", "bot.membership(..)"))
+    }
+
+    /// The text of an inline query, what the person typed after `@yourbot`.
+    pub fn inline_query(&self) -> Option<&str> {
+        match &self.0.update.content {
+            UpdateContent::InlineQuery(query) => Some(&query.query),
+            _ => None,
+        }
+    }
+
+    /// The offset of an inline query: empty for the first page, else the `next_offset` an earlier answer set.
+    pub fn inline_offset(&self) -> Option<&str> {
+        match &self.0.update.content {
+            UpdateContent::InlineQuery(query) => Some(&query.offset),
+            _ => None,
+        }
+    }
+
+    /// The result a person picked, in a chosen inline result update.
+    pub fn chosen_inline_result(&self) -> Option<&ChosenInlineResult> {
+        match &self.0.update.content {
+            UpdateContent::ChosenInlineResult(chosen) => Some(chosen),
+            _ => None,
+        }
+    }
+
+    /// Answers the update's inline query with `results`, sent at once when awaited: an answer
+    /// is worthless once the person types on.
+    ///
+    /// Takes an [`InlineResult`](crate::InlineResult) or any frankenstein `InlineQueryResult`.
+    pub fn answer_inline(
+        &self,
+        results: impl IntoIterator<Item = impl Into<InlineQueryResult>>,
+    ) -> InlineAnswerBuilder {
+        InlineAnswerBuilder::new(self.clone(), results.into_iter().map(Into::into).collect())
     }
 
     /// The `successful_payment` of a payment message: its `telegram_payment_charge_id`,
