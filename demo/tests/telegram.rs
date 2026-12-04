@@ -503,3 +503,22 @@ async fn inline_queries_get_two_articles_that_echo_the_query(app: Application) {
             && p["results"][1]["input_message_content"]["message_text"] == "hello"
     });
 }
+
+#[laravel::test]
+async fn service_messages_get_no_help_text(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram()
+        .update(serde_json::json!({
+            "message": {
+                "message_id": 7,
+                "date": 0,
+                "chat": { "id": -1001000000001_i64, "type": "supergroup", "title": "Test group" },
+                "from": { "id": 1001, "is_bot": false, "first_name": "Test" },
+                "left_chat_member": { "id": 42, "is_bot": true, "first_name": "Demo bot" }
+            }
+        }))
+        .await;
+
+    telegram.assert_nothing_sent();
+}
