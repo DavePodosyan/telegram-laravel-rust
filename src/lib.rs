@@ -1,7 +1,54 @@
-//! Telegram bots for Laravel Rust, built on the [`frankenstein`] Bot API client.
+//! Telegram bots for [Laravel Rust](https://crates.io/crates/laravel-rust), built on the
+//! [`frankenstein`] Bot API client.
 //!
-//! The full Bot API client is re-exported as [`api`], so every method and type
-//! Telegram offers is available as soon as frankenstein supports it.
+//! You declare routes and handlers, and the crate adds the webhook and long polling, middleware,
+//! typed buttons, inline menus, conversations, a [`Telegram`] service, pacing to Telegram's flood
+//! limits, console commands for the webhook and the command menu, and a test fake. The full Bot API
+//! client is re-exported as [`api`], so every method and type Telegram offers is available as soon
+//! as frankenstein supports it. This is a bot framework; it is not a Laravel notification channel.
+//!
+//! # Quick start
+//!
+//! Declare the bot's routes:
+//!
+//! ```no_run
+//! use telegram_laravel::prelude::*;
+//!
+//! pub fn routes(bot: &mut Bot) {
+//!     bot.command("start", start);
+//! }
+//!
+//! async fn start(ctx: Context) -> laravel::Result<()> {
+//!     ctx.reply("Welcome!").await?;
+//!
+//!     Ok(())
+//! }
+//! ```
+//!
+//! Then register the provider in `Application::configure().with_providers(..)` in `src/app.rs`:
+//!
+//! ```ignore
+//! // needs a full Laravel Rust application, so it can't compile standalone
+//! providers.add(TelegramServiceProvider::routes(routes::telegram::routes));
+//! ```
+//!
+//! Set `TELEGRAM_TOKEN`, then run `laravel telegram:run` to poll for updates.
+//!
+//! # Guides
+//!
+//! - [Installation](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/installation.md): setup, environment variables and the webhook
+//! - [Routing](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/routing.md): commands, messages, callbacks and fallbacks
+//! - [Handlers](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/handlers.md): the `Context`, replying and keyboards
+//! - [Middleware](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/middleware.md): running code around handlers and sharing values
+//! - [Buttons](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/buttons.md): typed button data, keyboards and the loading spinner
+//! - [Menus](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/menus.md): messages whose text and buttons change in place
+//! - [Conversations](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/conversations.md): multi-step exchanges that wait for answers
+//! - [Payments](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/payments.md): Telegram Stars invoices, checks, delivery and refunds
+//! - [Files](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/files.md): finding and downloading what people send
+//! - [Sending messages](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/sending.md): the `Telegram` service outside handlers
+//! - [Running a bot](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/running.md): polling, the webhook and command menu commands
+//! - [Multiple bots](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/multiple-bots.md)
+//! - [Testing](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/testing.md): simulated updates and assertions
 
 pub use frankenstein as api;
 

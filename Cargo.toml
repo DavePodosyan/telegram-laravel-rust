@@ -5,9 +5,10 @@ edition = "2024"
 rust-version = "1.99"
 description = "Telegram bots for Laravel Rust, built on the frankenstein Bot API client."
 license = "MIT"
-publish = false
 readme = "README.md"
-repository = ""
+repository = "https://github.com/DavePodosyan/telegram-laravel-rust"
+keywords = ["telegram", "bot", "laravel", "telegram-bot", "webhook"]
+categories = ["api-bindings", "web-programming"]
 include = ["src/**", "docs/*.md", "skill/**", "README.md", "LICENSE", "Cargo.toml"]
 
 [dependencies]

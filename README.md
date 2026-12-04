@@ -2,6 +2,8 @@
 
 Telegram bots for [Laravel Rust](https://crates.io/crates/laravel-rust), built on the [frankenstein](https://crates.io/crates/frankenstein) Bot API client. You declare routes and handlers, the crate adds the webhook and long polling, middleware, typed buttons, inline menus, conversations, a `Telegram` service, pacing to Telegram's flood limits, console commands for the webhook and the command menu, and a test fake. Every Bot API method is available through frankenstein, which is re-exported as `telegram_laravel::api`.
 
+This crate is a bot framework: routes, handlers, conversations and menus for bots people talk to. For a Laravel notification channel that sends Telegram messages, see `laravel-telegram`.
+
 ## Quick start
 
 ```shell
@@ -62,9 +64,9 @@ Or set the webhook. Telegram then posts updates to `/api/telegram/{bot}/webhook`
 laravel telegram:webhook:set
 ```
 
-Polling suits a bot on one server, in production too. The webhook suits a bot that runs on several servers. See [running a bot](docs/running.md).
+Polling suits a bot on one server, in production too. The webhook suits a bot that runs on several servers. See [running a bot](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/running.md).
 
-The `demo/` application in this repository is a small working bot. To run it, set `TELEGRAM_TOKEN` in `demo/.env`, then start the app and its queue worker in one terminal and poll in another:
+The [`demo/`](https://github.com/DavePodosyan/telegram-laravel-rust/tree/main/demo) application in the repository is a small working bot. To run it, set `TELEGRAM_TOKEN` in `demo/.env`, then start the app and its queue worker in one terminal and poll in another:
 
 ```shell
 cd demo
@@ -81,19 +83,19 @@ Its `/burst` command sends 40 messages from a queued job chain, so it only works
 
 ## Documentation
 
-- [Installation](docs/installation.md): setup, environment variables and the webhook
-- [Routing](docs/routing.md): commands, messages, callbacks and fallbacks
-- [Handlers](docs/handlers.md): the `Context`, replying and keyboards
-- [Middleware](docs/middleware.md): running code around handlers and sharing values
-- [Buttons](docs/buttons.md): typed button data, keyboards, editing the tapped message and the loading spinner
-- [Menus](docs/menus.md): messages whose text and buttons change in place as the person taps
-- [Conversations](docs/conversations.md): multi-step exchanges that wait for the person's answers
-- [Payments](docs/payments.md): Telegram Stars invoices, checking before the charge, delivering and refunds
-- [Files](docs/files.md): finding and downloading what people send
-- [Sending messages](docs/sending.md): the `Telegram` service outside handlers, errors and pacing
-- [Running a bot](docs/running.md): polling, the webhook and command menu commands, and flood limits
-- [Multiple bots](docs/multiple-bots.md)
-- [Testing](docs/testing.md): simulated updates and assertions
+- [Installation](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/installation.md): setup, environment variables and the webhook
+- [Routing](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/routing.md): commands, messages, callbacks and fallbacks
+- [Handlers](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/handlers.md): the `Context`, replying and keyboards
+- [Middleware](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/middleware.md): running code around handlers and sharing values
+- [Buttons](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/buttons.md): typed button data, keyboards, editing the tapped message and the loading spinner
+- [Menus](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/menus.md): messages whose text and buttons change in place as the person taps
+- [Conversations](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/conversations.md): multi-step exchanges that wait for the person's answers
+- [Payments](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/payments.md): Telegram Stars invoices, checking before the charge, delivering and refunds
+- [Files](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/files.md): finding and downloading what people send
+- [Sending messages](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/sending.md): the `Telegram` service outside handlers, errors and pacing
+- [Running a bot](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/running.md): polling, the webhook and command menu commands, and flood limits
+- [Multiple bots](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/multiple-bots.md)
+- [Testing](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/testing.md): simulated updates and assertions
 
 ## Tested with
 
@@ -103,8 +105,8 @@ Its `/burst` command sends 40 messages from a queued job chain, so it only works
 
 ## Versioning
 
-laravel-rust is in beta. A new laravel-rust minor release (0.2) or a breaking frankenstein release means a new minor release of this crate. The crate requires laravel-rust `0.1.5` or newer in the 0.1 series, so applications on later 0.1 patches can install it. A weekly [compatibility workflow](.github/workflows/compat.yml) tests against the latest dependencies and against the minimum versions.
+laravel-rust is in beta. A new laravel-rust minor release (0.2) or a breaking frankenstein release means a new minor release of this crate. The crate requires laravel-rust `0.1.5` or newer in the 0.1 series, so applications on later 0.1 patches can install it. A weekly [compatibility workflow](https://github.com/DavePodosyan/telegram-laravel-rust/actions/workflows/compat.yml) tests against the latest dependencies and against the minimum versions.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/LICENSE).
