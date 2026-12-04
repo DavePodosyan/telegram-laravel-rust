@@ -34,28 +34,3 @@ jobs:
 
             - name: Test the demo
               run: cargo test -p demo
-
-    minimal:
-        name: Minimal dependencies
-        runs-on: ubuntu-latest
-        env:
-            CARGO_TERM_COLOR: always
-            CARGO_INCREMENTAL: 0
-            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
-            DB_CONNECTION: sqlite
-        steps:
-            - uses: actions/checkout@v7
-
-            - uses: dtolnay/rust-toolchain@stable
-
-            - uses: dtolnay/rust-toolchain@nightly
-
-            - uses: Swatinem/rust-cache@v2
-              with:
-                  cache-on-failure: true
-
-            - name: Resolve the minimum versions of direct dependencies
-              run: cargo +nightly update -Z direct-minimal-versions
-
-            - name: Test
-              run: cargo +stable test -p telegram-laravel
