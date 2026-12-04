@@ -43,9 +43,7 @@ pub async fn show(ctx: Context) -> laravel::Result<()> {
     Ok(())
 }
 
-pub async fn vote(ctx: Context) -> laravel::Result<()> {
-    let vote = ctx.data::<Vote>()?;
-
+pub async fn vote(ctx: Context, vote: Vote) -> laravel::Result<()> {
     ctx.answer_callback().text(format!("Thanks for voting on poll {}", vote.poll)).await?;
 
     Ok(())
@@ -55,19 +53,27 @@ pub async fn vote(ctx: Context) -> laravel::Result<()> {
 ```rust
 pub fn routes(bot: &mut Bot) {
     bot.command("poll", polls::show);
-    bot.callback_data::<Vote, _>(polls::vote);
+    bot.callback_data(polls::vote);
 }
 ```
 
-The `_` stands for the handler's arguments, which the compiler works out, as it does for every other route.
+A `callback_data` handler takes `Context`, then the decoded value, then up to 8 `Inject<T>` services. The value's type picks the route, so a handler that ignores it still names it:
 
-`ctx.data::<T>()` decodes the tapped button's data. It fails with a hint when the update isn't a button tap with data, or when the data isn't a `T`. Inside a `callback_data` route, `ctx.callback_data()` is the raw text after `PREFIX:`.
+```rust
+pub async fn dismiss(ctx: Context, _: Dismiss) -> laravel::Result<()> {
+    ctx.edit("Dismissed.").await
+}
+```
+
+A closure has to type the value parameter for the same reason: `bot.callback_data(|ctx: Context, vote: Vote| async move { .. })`.
+
+`ctx.data::<T>()` decodes the tapped button's data anywhere else, such as in middleware. It fails with a hint when the update isn't a button tap with data, or when the data isn't a `T`. Inside a `callback_data` route, `ctx.callback_data()` is the raw text after `PREFIX:`.
 
 `PREFIX` starts every button's data and tells the bot which type a tap belongs to. Keep it short: it counts toward the size limit. It must be non-empty and contain no `:`. Each prefix belongs to one type on a bot: registering two `callback_data` routes, or a route and a [menu](menus.md), with the same prefix panics when the routes are built, with a hint. Raw `callback(..)` prefixes don't count, so an overlapping raw prefix, or a `callback("", h)` catch-all, is fine.
 
 ## Routing
 
-`bot.callback_data::<T, _>(h)` matches a callback query whose data is `PREFIX`, or starts with `PREFIX:`, **and** decodes as a `T`. Like `callback` routes, it ends the person's [conversation](conversations.md#interrupting) and runs.
+`bot.callback_data(h)` matches a callback query whose data is `PREFIX`, or starts with `PREFIX:`, **and** decodes as the `T` that `h` takes. Like `callback` routes, it ends the person's [conversation](conversations.md#interrupting) and runs.
 
 Data with the prefix that doesn't decode, such as an old button from before the type changed, doesn't match. Routing goes on to later routes and the fallback, and a debug log names the type and the decode error. When nothing else takes it, the tap still gets the [automatic answer](#stopping-the-spinner), so its spinner stops.
 
@@ -150,9 +156,7 @@ Building a button never fails. When a value can't be encoded, because a field ty
 `ctx.edit(text)` changes the message whose button was tapped:
 
 ```rust
-pub async fn vote(ctx: Context) -> laravel::Result<()> {
-    let vote = ctx.data::<Vote>()?;
-
+pub async fn vote(ctx: Context, vote: Vote) -> laravel::Result<()> {
     ctx.edit(format!("You voted on poll {}. Thanks!", vote.poll))
         .keyboard(Keyboard::new())
         .await?;

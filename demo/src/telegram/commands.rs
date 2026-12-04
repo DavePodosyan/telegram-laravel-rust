@@ -39,7 +39,7 @@ pub async fn ping(ctx: Context) -> laravel::Result<()> {
     Ok(())
 }
 
-pub async fn pong(ctx: Context) -> laravel::Result<()> {
+pub async fn pong(ctx: Context, _: Ping) -> laravel::Result<()> {
     ctx.answer_callback().text("pong").await?;
 
     Ok(())

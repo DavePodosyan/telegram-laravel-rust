@@ -50,15 +50,13 @@ When the person taps pay, Telegram sends a pre-checkout query and waits up to 10
 ```rust
 pub fn routes(bot: &mut Bot) {
     bot.command("buy", shop::buy);
-    bot.pre_checkout::<Order, _>(shop::check);
-    bot.paid::<Order, _>(shop::deliver);
+    bot.pre_checkout(shop::check);
+    bot.paid(shop::deliver);
 }
 ```
 
 ```rust
-pub async fn check(ctx: Context) -> laravel::Result<()> {
-    let order: Order = ctx.payload()?;
-
+pub async fn check(_: Context, order: Order) -> laravel::Result<()> {
     if sold_out(&order) {
         return Err(decline("Sold out, sorry"));
     }
@@ -87,8 +85,7 @@ A pre-checkout query whose payload carries the prefix of a `pre_checkout` or `pa
 Once Telegram has charged the person, it sends the bot a message with a `successful_payment`. Handle it with `bot.paid`:
 
 ```rust
-pub async fn deliver(ctx: Context) -> laravel::Result<()> {
-    let order: Order = ctx.payload()?;
+pub async fn deliver(ctx: Context, order: Order) -> laravel::Result<()> {
     let payment = ctx.payment()?;
 
     grant(ctx.from()?.id, &order, &payment.telegram_payment_charge_id).await?;
@@ -98,7 +95,7 @@ pub async fn deliver(ctx: Context) -> laravel::Result<()> {
 }
 ```
 
-`ctx.payload::<T>()` reads the payload of a pre-checkout query, a successful payment or a refund. `ctx.payment()` is the `SuccessfulPayment`: `telegram_payment_charge_id`, `total_amount` in Stars, and the rest.
+Like a [typed button route](buttons.md#routing), each payment route's handler takes `Context`, then the decoded payload, then up to 8 `Inject<T>` services, and the payload's type picks the route. `ctx.payload::<T>()` reads the payload of a pre-checkout query, a successful payment or a refund anywhere else. `ctx.payment()` is the `SuccessfulPayment`: `telegram_payment_charge_id`, `total_amount` in Stars, and the rest.
 
 Telegram can deliver an update twice. [Duplicate-update protection](running.md#duplicate-updates) runs the paid route once for a payment, as long as the bot's processes share a cache store. A process that crashes after granting but before the update is marked handled can still run it again when Telegram resends it, so key what you grant on `telegram_payment_charge_id`, which is unique per payment, and skip a charge id you have already granted.
 
@@ -123,7 +120,7 @@ Refund a payment with its charge id:
 telegram.refund(user_id, &charge_id).await?;
 ```
 
-Telegram then sends a message with a `refunded_payment`. Handle it with `bot.refunded::<Order, _>(handler)` to take back what was granted; `ctx.payload::<Order>()` reads the refunded payload, and `ctx.message()` has the `refunded_payment` with its `telegram_payment_charge_id`.
+Telegram then sends a message with a `refunded_payment`. Handle it with `bot.refunded(handler)` to take back what was granted; the handler takes the refunded payload after `Context`, and `ctx.message()` has the `refunded_payment` with its `telegram_payment_charge_id`.
 
 ## Where payment updates go
 

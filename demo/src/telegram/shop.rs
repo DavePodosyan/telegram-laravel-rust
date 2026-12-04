@@ -36,13 +36,13 @@ pub async fn buy(ctx: Context) -> laravel::Result<()> {
 
 /// Checks a `/buy` invoice before Telegram charges it. There's no stock to run out of, so it
 /// approves every one.
-pub async fn approve(_ctx: Context) -> laravel::Result<()> {
+pub async fn approve(_ctx: Context, _: Purchase) -> laravel::Result<()> {
     Ok(())
 }
 
 /// Runs once Telegram has charged the person: remembers the charge, so `/refund` can give the
 /// Star back, and thanks them.
-pub async fn paid(ctx: Context) -> laravel::Result<()> {
+pub async fn paid(ctx: Context, _: Purchase) -> laravel::Result<()> {
     let charge_id = ctx.payment()?.telegram_payment_charge_id.clone();
     cache::put(&last_charge_key(ctx.from()?.id), charge_id, CHARGE_TTL).await?;
 

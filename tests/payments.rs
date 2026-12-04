@@ -257,26 +257,29 @@ impl Conversation for Survey {
     }
 }
 
-async fn approve(_: Context) -> laravel::Result<()> {
+async fn approve(_: Context, _: Order) -> laravel::Result<()> {
     Ok(())
 }
 
-async fn sold_out(_: Context) -> laravel::Result<()> {
+async fn approve_gift(_: Context, _: Gift) -> laravel::Result<()> {
+    Ok(())
+}
+
+async fn sold_out(_: Context, _: Order) -> laravel::Result<()> {
     Err(decline("Sold out, sorry"))
 }
 
-async fn broken(_: Context) -> laravel::Result<()> {
+async fn broken(_: Context, _: Order) -> laravel::Result<()> {
     Err(laravel::abort(500))
 }
 
-async fn slow(_: Context) -> laravel::Result<()> {
+async fn slow(_: Context, _: Order) -> laravel::Result<()> {
     tokio::time::sleep(Duration::from_secs(30)).await;
 
     Ok(())
 }
 
-async fn deliver(ctx: Context) -> laravel::Result<()> {
-    let order: Order = ctx.payload()?;
+async fn deliver(ctx: Context, order: Order) -> laravel::Result<()> {
     let payment = ctx.payment()?;
     ctx.reply(format!(
         "{order:?} {} {}",
@@ -287,16 +290,15 @@ async fn deliver(ctx: Context) -> laravel::Result<()> {
     Ok(())
 }
 
-async fn blank_decline(_: Context) -> laravel::Result<()> {
+async fn blank_decline(_: Context, _: Order) -> laravel::Result<()> {
     Err(decline("  "))
 }
 
-async fn onboard(ctx: Context) -> laravel::Result<()> {
+async fn onboard(ctx: Context, _: Order) -> laravel::Result<()> {
     ctx.start(Survey::default()).await
 }
 
-async fn refunded(ctx: Context) -> laravel::Result<()> {
-    let order: Order = ctx.payload()?;
+async fn refunded(ctx: Context, order: Order) -> laravel::Result<()> {
     ctx.reply(format!("refunded {order:?}")).await?;
 
     Ok(())
@@ -314,38 +316,38 @@ fn with_routes(routes: fn(&mut Bot)) -> Application {
 
 fn checked() -> Application {
     with_routes(|bot| {
-        bot.pre_checkout::<Order, _>(approve);
+        bot.pre_checkout(approve);
     })
 }
 
 fn declining() -> Application {
     with_routes(|bot| {
-        bot.pre_checkout::<Order, _>(sold_out);
+        bot.pre_checkout(sold_out);
     })
 }
 
 fn blank_declining() -> Application {
     with_routes(|bot| {
-        bot.pre_checkout::<Order, _>(blank_decline);
+        bot.pre_checkout(blank_decline);
     })
 }
 
 fn onboarding() -> Application {
     with_routes(|bot| {
         bot.conversation::<Survey>();
-        bot.paid::<Order, _>(onboard);
+        bot.paid(onboard);
     })
 }
 
 fn failing() -> Application {
     with_routes(|bot| {
-        bot.pre_checkout::<Order, _>(broken);
+        bot.pre_checkout(broken);
     })
 }
 
 fn slow_check() -> Application {
     with_routes(|bot| {
-        bot.pre_checkout::<Order, _>(slow);
+        bot.pre_checkout(slow);
     })
 }
 
@@ -353,8 +355,8 @@ fn paying() -> Application {
     with_routes(|bot| {
         bot.command("survey", start::<Survey>);
         bot.conversation::<Survey>();
-        bot.paid::<Order, _>(deliver);
-        bot.refunded::<Order, _>(refunded);
+        bot.paid(deliver);
+        bot.refunded(refunded);
         bot.fallback(fallback);
     })
 }
@@ -367,16 +369,16 @@ fn fallback_only() -> Application {
 
 fn two_types_one_prefix() -> Application {
     with_routes(|bot| {
-        bot.paid::<Order, _>(approve);
-        bot.paid::<Gift, _>(approve);
+        bot.paid(approve);
+        bot.paid(approve_gift);
     })
 }
 
 fn one_prefix_per_kind() -> Application {
     with_routes(|bot| {
-        bot.pre_checkout::<Order, _>(approve);
-        bot.paid::<Gift, _>(approve);
-        bot.paid::<Gift, _>(approve);
+        bot.pre_checkout(approve);
+        bot.paid(approve_gift);
+        bot.paid(approve_gift);
     })
 }
 
@@ -582,7 +584,7 @@ async fn refunded_route_runs_on_a_refund(app: Application) {
 
 #[laravel::test(app = two_types_one_prefix)]
 #[should_panic(
-    expected = "The invoice payload prefix `order` is used by both bot.paid::<payments::Order>(..) and bot.paid::<payments::Gift>(..) on this bot"
+    expected = "The invoice payload prefix `order` is used by both bot.paid(..) for payments::Order and bot.paid(..) for payments::Gift on this bot"
 )]
 async fn one_prefix_for_two_payload_types_panics(_app: Application) {}
 

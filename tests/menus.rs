@@ -333,10 +333,10 @@ impl CallbackData for Other {
     const PREFIX: &'static str = "settings";
 }
 
-async fn other(_: Context) {}
+async fn other(_: Context, _: Other) {}
 
 fn duplicate(bot: &mut Bot) {
-    bot.callback_data::<Other, _>(other);
+    bot.callback_data(other);
     bot.menu::<Settings>();
 }
 
@@ -667,7 +667,7 @@ async fn menu_taps_win_over_catch_all_routes(app: Application) {
 
 #[laravel::test(app = duplicate_app)]
 #[should_panic(
-    expected = "The callback data prefix `settings` is used by both bot.callback_data::<menus::Other>(..) and bot.menu::<menus::Settings>() on this bot"
+    expected = "The callback data prefix `settings` is used by both bot.callback_data(..) for menus::Other and bot.menu::<menus::Settings>() on this bot"
 )]
 async fn duplicate_menu_prefixes_panic(_app: Application) {}
 

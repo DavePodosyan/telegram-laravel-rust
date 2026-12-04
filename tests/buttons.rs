@@ -112,14 +112,13 @@ async fn demo_buttons(ctx: Context) -> laravel::Result<()> {
     Ok(())
 }
 
-async fn vote(ctx: Context) -> laravel::Result<()> {
-    let vote = ctx.data::<Vote>()?;
+async fn vote(ctx: Context, vote: Vote) -> laravel::Result<()> {
     ctx.reply(format!("{} {:?}", vote.poll, vote.choice)).await?;
 
     Ok(())
 }
 
-async fn tapped_message(ctx: Context) -> laravel::Result<()> {
+async fn tapped_message(ctx: Context, _: Vote) -> laravel::Result<()> {
     let UpdateContent::CallbackQuery(query) = &ctx.update().content else {
         return Ok(());
     };
@@ -170,18 +169,18 @@ impl CallbackData for Boom {
     const PREFIX: &'static str = "boom";
 }
 
-async fn thank(ctx: Context) -> laravel::Result<()> {
+async fn thank(ctx: Context, _: Done) -> laravel::Result<()> {
     ctx.edit("Thanks").keyboard(Keyboard::new()).await?;
     ctx.reply("edited").await?;
 
     Ok(())
 }
 
-async fn acknowledge(ctx: Context) -> laravel::Result<()> {
+async fn acknowledge(ctx: Context, _: Ack) -> laravel::Result<()> {
     ctx.answer_callback().text("hi").await
 }
 
-async fn explode(_: Context) -> laravel::Result<()> {
+async fn explode(_: Context, _: Boom) -> laravel::Result<()> {
     Err(laravel::abort_with(500, "boom"))
 }
 
@@ -224,11 +223,11 @@ fn routes(bot: &mut Bot) {
     bot.command("survey", survey);
     bot.command("data", data_of_a_message);
     bot.command("edit", edit_a_message);
-    bot.callback_data::<Done, _>(thank);
-    bot.callback_data::<Ack, _>(acknowledge);
-    bot.callback_data::<Boom, _>(explode);
+    bot.callback_data(thank);
+    bot.callback_data(acknowledge);
+    bot.callback_data(explode);
     bot.conversation::<Survey>();
-    bot.callback_data::<Vote, _>(vote);
+    bot.callback_data(vote);
     bot.callback("demo:", raw);
     bot.fallback(fallback);
 }
@@ -244,7 +243,7 @@ fn app() -> Application {
 fn tapping(bot: &mut Bot) {
     bot.command("poll", poll);
     bot.command("plain", plain);
-    bot.callback_data::<Vote, _>(tapped_message);
+    bot.callback_data(tapped_message);
 }
 
 fn tap_app() -> Application {
@@ -255,9 +254,11 @@ fn tap_app() -> Application {
         .create()
 }
 
+async fn ballot(_: Context, _: Ballot) {}
+
 fn duplicate(bot: &mut Bot) {
-    bot.callback_data::<Vote, _>(vote);
-    bot.callback_data::<Ballot, _>(vote);
+    bot.callback_data(vote);
+    bot.callback_data(ballot);
 }
 
 fn duplicate_app() -> Application {
@@ -357,7 +358,7 @@ async fn raw_prefix_routes_still_work(app: Application) {
 
 #[laravel::test(app = duplicate_app)]
 #[should_panic(
-    expected = "The callback data prefix `vote` is used by both bot.callback_data::<buttons::Vote>(..) and bot.callback_data::<buttons::Ballot>(..) on this bot"
+    expected = "The callback data prefix `vote` is used by both bot.callback_data(..) for buttons::Vote and bot.callback_data(..) for buttons::Ballot on this bot"
 )]
 async fn duplicate_prefixes_panic(_app: Application) {}
 

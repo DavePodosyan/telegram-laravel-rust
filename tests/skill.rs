@@ -83,8 +83,7 @@ const APIS: &[&str] = &[
     "ctx.message()",
     "`CallbackData::PREFIX`",
     "Button::data",
-    "bot.callback_data::<T, _>(handler)",
-    "ctx.data::<T>()",
+    "bot.callback_data(handler)",
     "ctx.edit(text)",
     "Keyboard::new().row([",
     "ctx.reply(..).keyboard(keyboard)",
@@ -122,9 +121,9 @@ const APIS: &[&str] = &[
     "retry_after()",
     "`Payload::PREFIX`",
     "ctx.invoice(title, description, &payload, stars)",
-    "bot.pre_checkout::<T, _>(check)",
+    "bot.pre_checkout(check)",
     "Err(decline(\"Sold out\"))",
-    "bot.paid::<T, _>(deliver)",
+    "bot.paid(deliver)",
     "ctx.payment()?.telegram_payment_charge_id",
     "ctx.file()",
     "ctx.download(&file.id)",
@@ -172,6 +171,10 @@ where
         Err(decline("Sold out"))
     }
 
+    async fn typed<V>(_ctx: Context, _value: V) -> laravel::Result<()> {
+        Err(decline("Sold out"))
+    }
+
     async fn middleware(ctx: Context, next: Next) -> laravel::Result<()> {
         next.run(ctx).await
     }
@@ -182,13 +185,13 @@ where
         bot.message(handler).when(|ctx| ctx.text().is_some());
         bot.fallback(handler).when(|ctx| ctx.message().is_some());
     });
-    bot.callback_data::<T, _>(handler);
+    bot.callback_data(typed::<T>);
     bot.menu::<M>();
     bot.command("settings", open::<M>);
     bot.conversation::<C>();
     bot.command("signup", start::<C>);
-    bot.pre_checkout::<P, _>(handler);
-    bot.paid::<P, _>(handler);
+    bot.pre_checkout(typed::<P>);
+    bot.paid(typed::<P>);
 
     let _ = (T::PREFIX, P::PREFIX, C::CAPTURES_EVERYTHING);
     let _ = (M::render, M::tap, C::start, C::handle);
@@ -203,7 +206,6 @@ where
     ctx.set(42_u32);
     ctx.get::<u32>()?;
     let _ = laravel::config().section::<telegram_laravel::TelegramConfig>();
-    ctx.data::<T>()?;
     ctx.edit("Thanks").await?;
     ctx.open(M::default()).await?;
     ctx.start(C::default()).await?;
@@ -320,6 +322,7 @@ fn sketch_routes(bot: &mut Bot) {
     bot.command("counter", open::<Counter>);
     bot.command("signup", start::<Signup>);
     bot.command("ask", sketches::ask);
+    bot.callback_data(sketches::vote);
 }
 
 fn sketching() -> Application {
@@ -393,4 +396,14 @@ async fn buttons_sketch_sends_a_keyboard(app: Application) {
                 .as_array()
                 .is_some_and(|row| row.len() == 2)
     });
+}
+
+#[laravel::test(app = sketching)]
+async fn buttons_sketch_receives_the_vote(app: Application) {
+    let telegram = app.swap(Telegram::fake());
+
+    app.telegram().text("/ask").await;
+    app.telegram().tap(sketches::Vote::No).await;
+
+    telegram.assert_sent("editMessageText", |p| p["text"] == "Holding it.");
 }

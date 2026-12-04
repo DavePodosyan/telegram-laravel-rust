@@ -38,7 +38,7 @@ pub use conversation::{Conversation, Ended, Flow, start};
 pub use edit::EditBuilder;
 pub use errors::{ApiError, TelegramError};
 pub use files::{FileKind, FileRef};
-pub use handler::{Handler, IntoHandlerResult, Middleware, Next};
+pub use handler::{DataHandler, Handler, IntoHandlerResult, Middleware, Next};
 pub use keyboard::{Button, Keyboard};
 pub use menu::{Menu, MenuButton, MenuFlow, View, action, open};
 pub use payments::{Payload, decline};

@@ -91,3 +91,12 @@ pub async fn ask(ctx: Context) -> laravel::Result<()> {
 
     Ok(())
 }
+
+pub async fn vote(ctx: Context, vote: Vote) -> laravel::Result<()> {
+    let answer = match vote {
+        Vote::Yes => "Shipping it.",
+        Vote::No => "Holding it.",
+    };
+
+    ctx.edit(answer).await
+}

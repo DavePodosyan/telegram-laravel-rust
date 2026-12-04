@@ -125,7 +125,7 @@ pub(crate) const CALLBACK: Kind = Kind {
     look_up: "put an id in the button and look the details up when it's pressed.",
     limit: 64,
     over_limit: "Shorten the prefix and values, or store the details and put their id in the button.",
-    routing: "Route it with bot.callback_data::<{type}>(..), which only passes data with that prefix.",
+    routing: "Route it with bot.callback_data(..) for {type}, which only passes data with that prefix.",
     stale: "Buttons made before the type changed stop decoding when a variant is renamed, or a field is removed, reordered or retyped; add new fields at the end with #[serde(default)].",
 };
 
@@ -135,7 +135,7 @@ pub(crate) const PAYLOAD: Kind = Kind {
     look_up: "put an id in the payload and look the details up when it comes back.",
     limit: 128,
     over_limit: "Store the details and put their id in the payload.",
-    routing: "Route it with bot.pre_checkout::<{type}>(..), bot.paid::<{type}>(..) or bot.refunded::<{type}>(..), which only pass payloads with that prefix, and read it with ctx.payload::<{type}>().",
+    routing: "Route it with bot.pre_checkout(..), bot.paid(..) or bot.refunded(..) for {type}, which only pass payloads with that prefix and hand the handler the decoded value, or read it with ctx.payload::<{type}>().",
     stale: "Invoices sent before the type changed stop decoding when a variant is renamed, or a field is removed, reordered or retyped; add new fields at the end with #[serde(default)].",
 };
 

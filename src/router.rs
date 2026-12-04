@@ -5,7 +5,9 @@ use std::collections::HashMap;
 
 use crate::callback_data::{self, CallbackData, PAYLOAD, invalid_prefix, matches_prefix};
 use crate::conversation::Registered;
-use crate::handler::{ErasedHandler, ErasedMiddleware, Handler, Middleware, erase_handler, erase_middleware};
+use crate::handler::{
+    DataHandler, ErasedHandler, ErasedMiddleware, Handler, Middleware, erase_handler, erase_middleware, with_value,
+};
 use crate::menu::Registered as RegisteredMenu;
 use crate::payments::routes::invoice_payload;
 use crate::payments::{Payload, decode_payload};
@@ -154,16 +156,16 @@ impl Bot {
 
     /// Runs `handler` for a button press carrying a `T`, written by [`Button::data`](crate::Button::data).
     ///
-    /// The handler reads the value with [`ctx.data::<T>()`](Context::data); `ctx.callback_data()` is
-    /// what follows `PREFIX:`. Data with the prefix that doesn't decode as `T`, such as a button
+    /// `T` is the type of the handler's second parameter, which receives the decoded value; see
+    /// [`DataHandler`]. `ctx.callback_data()` is what follows `PREFIX:`. Data with the prefix that doesn't decode as `T`, such as a button
     /// from an older version of the type, doesn't match, so later routes and the fallback get it.
     /// Like [`callback`](Self::callback) routes, it ends the person's conversation.
     ///
     /// # Panics
     ///
     /// Panics when `T::PREFIX` is empty, contains `:`, or is already used on this bot.
-    pub fn callback_data<T: CallbackData, A>(&mut self, handler: impl Handler<A>) -> &mut Route {
-        self.claim_prefix(T::PREFIX, &format!("bot.callback_data::<{}>(..)", type_name::<T>()));
+    pub fn callback_data<T: CallbackData, A>(&mut self, handler: impl DataHandler<T, A>) -> &mut Route {
+        self.claim_prefix(T::PREFIX, &format!("bot.callback_data(..) for {}", type_name::<T>()));
 
         let kind = Kind::CallbackData {
             prefix: T::PREFIX,
@@ -171,7 +173,7 @@ impl Bot {
             decodes: |data| callback_data::decode::<T>(data).map(drop),
         };
 
-        self.add(kind, handler)
+        self.add(kind, with_value(handler, Context::data::<T>))
     }
 
     /// Reserves `prefix` for `owner`, so two kinds of buttons never share one.
@@ -200,21 +202,21 @@ impl Bot {
     /// other error, a panic, or taking longer than 8 seconds declines with a generic reason and
     /// reports the error. A pre-checkout query whose payload has the prefix of a `pre_checkout` or
     /// `paid` route but doesn't decode as any such route's type is declined with the generic
-    /// reason; any other query that no route matches is approved. The handler reads
-    /// the value with [`ctx.payload::<T>()`](Context::payload). Pre-checkout queries never reach
+    /// reason; any other query that no route matches is approved. `T` is the type of the handler's
+    /// second parameter, which receives the decoded payload. Pre-checkout queries never reach
     /// conversations, so `.ends_conversation()` has no effect, and neither has `.description(..)`.
     ///
     /// # Panics
     ///
     /// Panics when `T::PREFIX` is empty, contains `:`, or another type's pre-checkout route uses it.
-    pub fn pre_checkout<T: Payload, A>(&mut self, handler: impl Handler<A>) -> &mut Route {
+    pub fn pre_checkout<T: Payload, A>(&mut self, handler: impl DataHandler<T, A>) -> &mut Route {
         self.add_payment::<T, A>(Payment::PreCheckout, handler)
     }
 
     /// Runs `handler` for a message with a `successful_payment` whose invoice payload is a `T`.
     ///
-    /// The handler reads the value with [`ctx.payload::<T>()`](Context::payload) and the payment
-    /// with [`ctx.payment()`](Context::payment). Payment messages never reach conversations, menus,
+    /// `T` is the type of the handler's second parameter, which receives the decoded payload; the
+    /// handler reads the payment with [`ctx.payment()`](Context::payment). Payment messages never reach conversations, menus,
     /// other routes or the fallback, but the handler may start or end the payer's conversation
     /// with [`ctx.start`](Context::start) or [`ctx.end_conversation`](Context::end_conversation).
     /// `.ends_conversation()` and `.description(..)` have no effect on it.
@@ -222,7 +224,7 @@ impl Bot {
     /// # Panics
     ///
     /// Panics when `T::PREFIX` is empty, contains `:`, or another type's paid route uses it.
-    pub fn paid<T: Payload, A>(&mut self, handler: impl Handler<A>) -> &mut Route {
+    pub fn paid<T: Payload, A>(&mut self, handler: impl DataHandler<T, A>) -> &mut Route {
         self.add_payment::<T, A>(Payment::Paid, handler)
     }
 
@@ -234,12 +236,12 @@ impl Bot {
     /// # Panics
     ///
     /// Panics when `T::PREFIX` is empty, contains `:`, or another type's refunded route uses it.
-    pub fn refunded<T: Payload, A>(&mut self, handler: impl Handler<A>) -> &mut Route {
+    pub fn refunded<T: Payload, A>(&mut self, handler: impl DataHandler<T, A>) -> &mut Route {
         self.add_payment::<T, A>(Payment::Refunded, handler)
     }
 
-    fn add_payment<T: Payload, A>(&mut self, payment: Payment, handler: impl Handler<A>) -> &mut Route {
-        let owner = format!("bot.{}::<{}>(..)", payment.method(), type_name::<T>());
+    fn add_payment<T: Payload, A>(&mut self, payment: Payment, handler: impl DataHandler<T, A>) -> &mut Route {
+        let owner = format!("bot.{}(..) for {}", payment.method(), type_name::<T>());
 
         if let Some(problem) = PAYLOAD.invalid_prefix(T::PREFIX, type_name::<T>()) {
             panic!("{problem}");
@@ -262,7 +264,7 @@ impl Bot {
             name: type_name::<T>(),
             decodes: |data| decode_payload::<T>(data).map(drop),
         };
-        let route = self.route(kind, handler);
+        let route = self.route(kind, with_value(handler, Context::payload::<T>));
         self.payments.push(route);
 
         let last = self.payments.len() - 1;
@@ -1140,11 +1142,15 @@ mod tests {
         const PREFIX: &'static str = "refresh";
     }
 
+    async fn picked(_: Context, _: Pick) {}
+
+    async fn refreshed(_: Context, _: Refresh) {}
+
     #[laravel::test(app = app)]
     async fn typed_routes_match_decodable_data_and_interrupt(app: Application) {
         let mut bot = Bot::new();
-        bot.callback_data::<Pick, _>(tagged);
-        bot.callback_data::<Refresh, _>(tagged);
+        bot.callback_data(picked);
+        bot.callback_data(refreshed);
 
         let found = bot.find(&context(&app, callback(Some("pick:5"))), USERNAME).unwrap();
         assert_eq!(found.callback_data.as_deref(), Some("5"));

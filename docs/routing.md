@@ -32,10 +32,10 @@ pub fn routes(bot: &mut Bot) {
 | `bot.command("start", h)` | a new message whose text is `/start`, `/start args` or `/start@this_bot args` |
 | `bot.message(h)` | a new message that isn't a command, for this bot or any other |
 | `bot.callback("cards:", h)` | a callback query whose data starts with `cards:` |
-| `bot.callback_data::<Vote, _>(h)` | a callback query whose data has `Vote`'s prefix and decodes as a `Vote`. See [buttons](buttons.md). |
-| `bot.pre_checkout::<Order, _>(h)` | a pre-checkout query whose invoice payload decodes as an `Order`. See [payments](payments.md). |
-| `bot.paid::<Order, _>(h)` | a message with a `successful_payment` whose payload decodes as an `Order` |
-| `bot.refunded::<Order, _>(h)` | a message with a `refunded_payment` whose payload decodes as an `Order` |
+| `bot.callback_data(h)`, where `h` takes a `Vote` | a callback query whose data has `Vote`'s prefix and decodes as a `Vote`. See [buttons](buttons.md). |
+| `bot.pre_checkout(h)`, where `h` takes an `Order` | a pre-checkout query whose invoice payload decodes as an `Order`. See [payments](payments.md). |
+| `bot.paid(h)`, where `h` takes an `Order` | a message with a `successful_payment` whose payload decodes as an `Order` |
+| `bot.refunded(h)`, where `h` takes an `Order` | a message with a `refunded_payment` whose payload decodes as an `Order` |
 | `bot.update(h)` | an update of any kind, except pre-checkout queries and payment messages |
 | `bot.fallback(h)` | an update no other route matched, except pre-checkout queries and payment messages |
 
@@ -62,7 +62,7 @@ A person in a conversation has their messages and button taps go to the conversa
 - Text that starts with `/` is always a command, so `bot.message(h)` doesn't see `/unknown`. Register a `fallback` to answer unknown commands.
 - `ctx.command_args()` is the text after the command word, trimmed. It is `None` when nothing follows, so `/start`, `/start   ` and `/start@this_bot` have no arguments, and `/start a b` has `a b`. The arguments may start on the next line.
 - A `callback` route matches when the query's data starts with the prefix, and `ctx.callback_data()` is the rest, which can be an empty string. A callback query without data never matches. An empty prefix, `callback("", h)`, matches every callback query that has data.
-- A `callback_data` route matches data that is its type's `PREFIX` or starts with `PREFIX:`, and only when the data decodes. Data that doesn't decode, such as an old button from before the type changed, goes on to later routes and the fallback, with a debug log naming the type and the error. `ctx.callback_data()` is the text after `PREFIX:`, and `ctx.data::<T>()` the decoded value.
+- A `callback_data` route matches data that is its type's `PREFIX` or starts with `PREFIX:`, and only when the data decodes. Data that doesn't decode, such as an old button from before the type changed, goes on to later routes and the fallback, with a debug log naming the type and the error. `ctx.callback_data()` is the text after `PREFIX:`, and the handler receives the decoded value.
 - `update` and `fallback` match anything, including updates that have no sender or no chat, such as channel posts, anonymous poll answers or reaction counts. Middleware that runs before them, such as middleware registered at the top of the route file, should tolerate that instead of failing with `ctx.from()?`:
 
 ```rust

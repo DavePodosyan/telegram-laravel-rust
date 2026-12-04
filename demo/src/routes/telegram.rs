@@ -2,12 +2,7 @@ use telegram_laravel::FileKind;
 use telegram_laravel::prelude::*;
 
 use crate::telegram::{
-    burst::burst,
-    commands, files,
-    middleware::remember_user,
-    settings::Settings,
-    shop::{self, Purchase},
-    survey::Survey,
+    burst::burst, commands, files, middleware::remember_user, settings::Settings, shop, survey::Survey,
 };
 
 pub fn routes(bot: &mut Bot) {
@@ -31,13 +26,13 @@ pub fn routes(bot: &mut Bot) {
         .description("Refund your last purchase");
     bot.command("paysupport", shop::paysupport)
         .description("Help with a purchase");
-    bot.pre_checkout::<Purchase, _>(shop::approve);
-    bot.paid::<Purchase, _>(shop::paid);
+    bot.pre_checkout(shop::approve);
+    bot.paid(shop::paid);
     bot.message(files::received).when(|ctx| {
         ctx.file()
             .is_some_and(|file| matches!(file.kind, FileKind::Photo | FileKind::Document))
     });
-    bot.callback_data::<commands::Ping, _>(commands::pong);
+    bot.callback_data(commands::pong);
     bot.message(commands::hello)
         .when(|ctx| ctx.text().is_some_and(|text| text.trim().eq_ignore_ascii_case("hi")));
 

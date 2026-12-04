@@ -28,9 +28,7 @@ const SOMETHING_WENT_WRONG: &str = "Something went wrong. Please try again.";
 /// # impl Payload for Order { const PREFIX: &'static str = "order"; }
 /// # fn sold_out(_: &Order) -> bool { true }
 ///
-/// async fn check(ctx: Context) -> laravel::Result<()> {
-///     let order: Order = ctx.payload()?;
-///
+/// async fn check(_: Context, order: Order) -> laravel::Result<()> {
 ///     if sold_out(&order) {
 ///         return Err(decline("Sold out, sorry"));
 ///     }

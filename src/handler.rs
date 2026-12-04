@@ -19,6 +19,50 @@ pub trait Handler<Args>: Clone + Send + Sync + 'static {
     fn call(&self, ctx: Context) -> BoxFuture;
 }
 
+/// An `async fn` that answers a typed route, taking the value the route decoded.
+///
+/// [`Bot::callback_data`](crate::Bot::callback_data), [`pre_checkout`](crate::Bot::pre_checkout),
+/// [`paid`](crate::Bot::paid) and [`refunded`](crate::Bot::refunded) take one, and `T` is the
+/// type of its second parameter:
+///
+/// ```
+/// use telegram_laravel::prelude::*;
+/// # #[derive(serde::Serialize, serde::Deserialize)] struct Vote { poll: u32 }
+/// # impl CallbackData for Vote { const PREFIX: &'static str = "vote"; }
+///
+/// async fn vote(ctx: Context, vote: Vote) -> laravel::Result<()> {
+///     ctx.reply(format!("Counted for poll {}", vote.poll)).await?;
+///
+///     Ok(())
+/// }
+///
+/// fn routes(bot: &mut Bot) {
+///     bot.callback_data(vote);
+/// }
+/// ```
+///
+/// A handler that doesn't take the value isn't one:
+///
+/// ```compile_fail,E0277
+/// use telegram_laravel::prelude::*;
+/// # #[derive(serde::Serialize, serde::Deserialize)] struct Vote;
+/// # impl CallbackData for Vote { const PREFIX: &'static str = "vote"; }
+///
+/// async fn plain(_: Context) {}
+///
+/// fn routes(bot: &mut Bot) {
+///     bot.callback_data(plain);
+/// }
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` isn't a typed Telegram handler",
+    label = "expected `async fn(Context, T, Inject<A>, …) -> laravel::Result<()>`",
+    note = "a typed route's handler takes `Context`, then the decoded value, then up to 8 `Inject<T>` services, and returns `laravel::Result<()>` or `()`"
+)]
+pub trait DataHandler<T, Args>: Clone + Send + Sync + 'static {
+    fn call(&self, ctx: Context, value: T) -> BoxFuture;
+}
+
 /// An `async fn` that runs before a handler and decides whether it runs.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` isn't a Telegram middleware",
@@ -85,6 +129,22 @@ pub(crate) fn erase_handler<Args>(handler: impl Handler<Args>) -> ErasedHandler 
     Arc::new(move |ctx| handler.call(ctx))
 }
 
+/// A plain handler that decodes the route's value with `decode` and passes it to `handler`.
+pub(crate) fn with_value<T: Send + 'static, A>(
+    handler: impl DataHandler<T, A>,
+    decode: fn(&Context) -> laravel::Result<T>,
+) -> impl Handler<(Context,)> {
+    move |ctx: Context| {
+        let handler = handler.clone();
+
+        async move {
+            let value = decode(&ctx)?;
+
+            handler.call(ctx, value).await
+        }
+    }
+}
+
 pub(crate) fn erase_middleware<Args>(middleware: impl Middleware<Args>) -> ErasedMiddleware {
     Arc::new(move |ctx, next| middleware.call(ctx, next))
 }
@@ -104,6 +164,24 @@ macro_rules! impl_handler_and_middleware {
                     $(let $var = laravel::resolve::<$service>().await?;)*
 
                     handler(ctx, $($var,)*).await.into_result()
+                })
+            }
+        }
+
+        impl<F, Fut, V, $($service,)*> DataHandler<V, (Context, V, $(Inject<$service>,)*)> for F
+        where
+            F: Fn(Context, V, $(Inject<$service>,)*) -> Fut + Clone + Send + Sync + 'static,
+            Fut: Future<Output: IntoHandlerResult> + Send + 'static,
+            V: Send + 'static,
+            $($service: ?Sized + Send + Sync + 'static,)*
+        {
+            fn call(&self, ctx: Context, value: V) -> BoxFuture {
+                let handler = self.clone();
+
+                Box::pin(async move {
+                    $(let $var = laravel::resolve::<$service>().await?;)*
+
+                    handler(ctx, value, $($var,)*).await.into_result()
                 })
             }
         }
@@ -332,7 +410,7 @@ mod tests {
     }
 
     #[test]
-    fn handlers_and_middleware_accept_eight_services() {
+    fn handlers_middleware_and_typed_handlers_accept_eight_services() {
         type S = Counter;
 
         #[expect(clippy::too_many_arguments, reason = "the largest handler shape")]
@@ -364,7 +442,23 @@ mod tests {
         ) {
         }
 
+        #[expect(clippy::too_many_arguments, reason = "the largest typed handler shape")]
+        async fn typed(
+            _: Context,
+            _: u8,
+            _: Inject<S>,
+            _: Inject<S>,
+            _: Inject<S>,
+            _: Inject<S>,
+            _: Inject<S>,
+            _: Inject<S>,
+            _: Inject<S>,
+            _: Inject<S>,
+        ) {
+        }
+
         erase_handler(handler);
         erase_middleware(middleware);
+        erase_handler(with_value(typed, |_| Ok(0u8)));
     }
 }

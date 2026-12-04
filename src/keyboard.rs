@@ -75,7 +75,7 @@ enum Action {
 }
 
 impl Button {
-    /// A button that sends `value` back when pressed, for a [`bot.callback_data::<T>(..)`](crate::Bot::callback_data) route.
+    /// A button that sends `value` back when pressed, for a [`bot.callback_data(..)`](crate::Bot::callback_data) route.
     pub fn data(text: impl Into<String>, value: impl CallbackData) -> Self {
         Self {
             text: text.into(),
