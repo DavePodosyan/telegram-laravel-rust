@@ -3,11 +3,13 @@ use frankenstein::updates::UpdateContent;
 use std::any::type_name;
 use std::collections::HashMap;
 
+use crate::Membership;
 use crate::callback_data::{self, CallbackData, PAYLOAD, invalid_prefix, matches_prefix};
 use crate::conversation::Registered;
 use crate::handler::{
     DataHandler, ErasedHandler, ErasedMiddleware, Handler, Middleware, erase_handler, erase_middleware, with_value,
 };
+use crate::membership;
 use crate::menu::Registered as RegisteredMenu;
 use crate::payments::routes::invoice_payload;
 use crate::payments::{Payload, decode_payload};
@@ -22,6 +24,7 @@ pub struct Bot {
     menus: Vec<RegisteredMenu>,
     prefixes: HashMap<&'static str, String>,
     payments: Vec<Route>,
+    memberships: Vec<Route>,
     /// The payload type each payment route kind uses a prefix for.
     payload_prefixes: HashMap<(Payment, &'static str), String>,
 }
@@ -42,6 +45,7 @@ enum Kind {
         decodes: fn(&str) -> laravel::Result<()>,
     },
     Update,
+    Membership,
     Payment {
         payment: Payment,
         prefix: &'static str,
@@ -109,6 +113,7 @@ impl Bot {
             menus: Vec::new(),
             prefixes: HashMap::new(),
             payments: Vec::new(),
+            memberships: Vec::new(),
             payload_prefixes: HashMap::new(),
         }
     }
@@ -295,6 +300,23 @@ impl Bot {
         &mut self.payments[last]
     }
 
+    /// Runs `handler` for a change to the bot's own place in a chat: a person blocking or
+    /// unblocking it, or it being added to or removed from a group or channel. `handler`'s second
+    /// parameter receives the [`Membership`].
+    ///
+    /// Once a bot has a membership route, `my_chat_member` updates reach only its membership
+    /// routes, before menus and conversations: `update` routes and the fallback no longer see
+    /// them, and one no route matches is ignored. A bot without one keeps them going to `update`
+    /// routes and the fallback. `.ends_conversation()` and `.description(..)` have no effect on it.
+    pub fn membership<A>(&mut self, handler: impl DataHandler<Membership, A>) -> &mut Route {
+        let route = self.route(Kind::Membership, with_value(handler, Context::membership));
+        self.memberships.push(route);
+
+        let last = self.memberships.len() - 1;
+
+        &mut self.memberships[last]
+    }
+
     /// Runs `handler` for an update of any kind.
     pub fn update<H, A>(&mut self, handler: H) -> &mut Route
     where
@@ -421,6 +443,7 @@ impl Bot {
             && self.conversations.is_empty()
             && self.menus.is_empty()
             && self.payments.is_empty()
+            && self.memberships.is_empty()
     }
 
     /// The commands `telegram:commands:sync` puts in the bot's menu: every command route with a
@@ -461,6 +484,18 @@ impl Bot {
     /// The first payment route, in registration order, that matches the update's invoice payload.
     pub(crate) fn find_payment(&self, ctx: &Context) -> Option<Match> {
         self.payments.iter().find_map(|route| route.matches(ctx, None, false))
+    }
+
+    /// Whether the bot has a membership route, which takes `my_chat_member` updates from `update` routes and the fallback.
+    pub(crate) fn has_membership_routes(&self) -> bool {
+        !self.memberships.is_empty()
+    }
+
+    /// The first membership route, in registration order, that matches the update.
+    pub(crate) fn find_membership(&self, ctx: &Context) -> Option<Match> {
+        self.memberships
+            .iter()
+            .find_map(|route| route.matches(ctx, None, false))
     }
 
     /// Whether a `pre_checkout` or `paid` route claims the invoice payload's prefix but none of
@@ -590,6 +625,11 @@ impl Route {
                 (None, Some(rest.to_owned()))
             }
             Kind::Update => (None, None),
+            Kind::Membership => {
+                membership::of(ctx)?;
+
+                (None, None)
+            }
             Kind::Payment {
                 payment,
                 prefix,

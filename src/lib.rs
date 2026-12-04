@@ -67,6 +67,7 @@ mod files;
 mod handler;
 mod keyboard;
 mod media;
+mod membership;
 mod menu;
 mod pacing;
 pub mod payments;
@@ -91,6 +92,7 @@ pub use files::{FileKind, FileRef};
 pub use handler::{DataHandler, Handler, IntoHandlerResult, Middleware, Next};
 pub use keyboard::{Button, KeyButton, Keyboard, ReplyKeyboard};
 pub use media::{Media, MediaBuilder};
+pub use membership::Membership;
 pub use menu::{Menu, MenuButton, MenuFlow, View, action, open};
 pub use payments::{Payload, decline};
 pub use provider::TelegramServiceProvider;
@@ -102,8 +104,9 @@ pub use testing::SentCall;
 /// What a route file needs: `use telegram_laravel::prelude::*;`.
 pub mod prelude {
     pub use crate::{
-        Bot, Button, CallbackData, Context, Conversation, Ended, Flow, KeyButton, Keyboard, Menu, MenuButton, MenuFlow,
-        Next, Payload, ReplyKeyboard, Telegram, TelegramError, View, action, decline, open, start,
+        Bot, Button, CallbackData, Context, Conversation, Ended, Flow, KeyButton, Keyboard, Membership, Menu,
+        MenuButton, MenuFlow, Next, Payload, ReplyKeyboard, Telegram, TelegramError, View, action, decline, open,
+        start,
     };
     pub use laravel::prelude::Inject;
 }

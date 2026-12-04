@@ -214,7 +214,7 @@ async fn start_greets_the_user(app: Application) {
 ```
 
 - Swap the fake in first, with `app.swap(Telegram::fake())`, and keep the handle.
-- `app.telegram()` builds an update: `.text("/start")`, `.tap(value)` for a typed button or menu action, `.callback("raw")`, `.pre_checkout(payload, stars)`, `.successful_payment(payload, stars)`, `.update(json!({ .. }))`. `.from(42)`, `.chat(-100)` and `.bot("admin")` change who and where.
+- `app.telegram()` builds an update: `.text("/start")`, `.tap(value)` for a typed button or menu action, `.callback("raw")`, `.pre_checkout(payload, stars)`, `.successful_payment(payload, stars)`, `.membership(Membership::Blocked)`, `.update(json!({ .. }))`. `.from(42)`, `.chat(-100)` and `.bot("admin")` change who and where.
 - Assert with `assert_sent(method, check)`, `assert_sent_times`, `assert_not_sent`, `assert_nothing_sent`, and `assert_approved` / `assert_declined` for payments. Methods are Bot API names: `sendMessage`, `editMessageText`.
 - Read saved state with `app.telegram().conversation::<C>().await` and `app.telegram().menu::<M>().await`.
 - Make Telegram fail with `telegram.fail("sendMessage", 403, "Forbidden: bot was blocked by the user")`, give a file's bytes with `telegram.file(id, bytes)`, and move time with `app.travel(61.minutes())`.

@@ -13,11 +13,12 @@ use crate::conversation::{ConversationKey, Intent, store};
 use crate::edit::EditBuilder;
 use crate::files::FileRef;
 use crate::media::{Media, MediaBuilder, MediaKind};
+use crate::membership;
 use crate::payments::routes::invoice_payload;
 use crate::payments::{InvoiceBuilder, Payload, decode_payload};
 use crate::reply::{AnswerCallbackBuilder, ReplyBuilder};
 use crate::webhook::Routers;
-use crate::{Conversation, Ended, Flow, Menu};
+use crate::{Conversation, Ended, Flow, Membership, Menu};
 
 type Values = Mutex<HashMap<TypeId, Box<dyn Any + Send + Sync>>>;
 
@@ -135,6 +136,13 @@ impl Context {
             invoice_payload(self).ok_or_else(|| self.missing("has no invoice payload", "ctx.payload()"))?;
 
         decode_payload(payload)
+    }
+
+    /// What a `my_chat_member` update means for the bot, as [`bot.membership`](crate::Bot::membership) routes receive it.
+    ///
+    /// Fails with a hint when the update isn't a `my_chat_member` update.
+    pub(crate) fn membership(&self) -> laravel::Result<Membership> {
+        membership::of(self).ok_or_else(|| self.missing("isn't a my_chat_member update", "bot.membership(..)"))
     }
 
     /// The `successful_payment` of a payment message: its `telegram_payment_charge_id`,

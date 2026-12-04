@@ -37,8 +37,9 @@ pub fn routes(bot: &mut Bot) {
 | `bot.pre_checkout(h)`, where `h` takes an `Order` | a pre-checkout query whose invoice payload decodes as an `Order`. See [payments](payments.md). |
 | `bot.paid(h)`, where `h` takes an `Order` | a message with a `successful_payment` whose payload decodes as an `Order` |
 | `bot.refunded(h)`, where `h` takes an `Order` | a message with a `refunded_payment` whose payload decodes as an `Order` |
-| `bot.update(h)` | an update of any kind, except pre-checkout queries and payment messages |
-| `bot.fallback(h)` | an update no other route matched, except pre-checkout queries and payment messages |
+| `bot.membership(h)`, where `h` takes a `Membership` | a `my_chat_member` update: the bot was blocked, unblocked, added to or removed from a chat. See [the bot's membership](#the-bots-membership). |
+| `bot.update(h)` | an update of any kind, except pre-checkout queries, payment messages, and `my_chat_member` updates when the bot has a membership route |
+| `bot.fallback(h)` | an update no other route matched, except pre-checkout queries, payment messages, and `my_chat_member` updates when the bot has a membership route |
 
 Pre-checkout queries and payment messages only ever reach the payment routes, before menus and conversations. See [where payment updates go](payments.md#where-payment-updates-go).
 
@@ -82,6 +83,41 @@ A fallback with no condition also sees updates that aren't messages, such as the
 ```rust
 bot.fallback(commands::help).when(|ctx| ctx.message().is_some());
 ```
+
+## The bot's membership
+
+Telegram sends a `my_chat_member` update when a person blocks or unblocks the bot, or when the bot is added to or removed from a group or channel. `bot.membership(h)` runs `h` for it, and the handler's second parameter is a `Membership`:
+
+| Value | When |
+| --- | --- |
+| `Blocked` | In a private chat, the person blocked the bot. |
+| `Unblocked` | In a private chat, the person unblocked the bot. |
+| `Added` | The bot joined a group, supergroup or channel. |
+| `Removed` | The bot left, or was removed from, a group, supergroup or channel. |
+| `Changed` | Anything else, such as the bot's rights changing in a group. |
+
+```rust
+bot.membership(members::changed);
+
+async fn changed(ctx: Context, change: Membership) -> laravel::Result<()> {
+    let chat = ctx.chat_id()?;
+
+    match change {
+        Membership::Blocked => people::deactivate(chat).await?,
+        Membership::Unblocked => people::activate(chat).await?,
+        _ => {}
+    }
+
+    Ok(())
+}
+```
+
+`Membership` is `#[non_exhaustive]`, so keep a `_` arm. Don't reply to a `Blocked` update: Telegram refuses with "Forbidden: bot was blocked by the user".
+
+- A bot with a membership route sends `my_chat_member` updates to its membership routes only, before menus and conversations. `update` routes and the fallback no longer see them, and an update no membership route matches, such as one `.when(..)` rejects, is ignored. A bot without a membership route keeps the old behaviour: `update` routes and the fallback see them.
+- Membership updates never reach [conversations](conversations.md), so they don't end one, and `.ends_conversation()` has no effect.
+- `chat_member` updates, about other people in a chat, aren't membership updates, and need `bot.update(h).when(..)`.
+- In a test, `app.telegram().membership(Membership::Blocked).await` sends the update. See [testing](testing.md).
 
 ## Order
 

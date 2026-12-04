@@ -3,6 +3,7 @@ use std::future::Future;
 use crate::Context;
 use crate::conversation::{handle_update, is_busy, is_cache_unavailable};
 use crate::dedupe::{self, Claim, InFlight};
+use crate::membership;
 use crate::menu::dispatch::handle_tap;
 use crate::pacing::Budget;
 use crate::payments::routes::{self as payments, is_pre_checkout};
@@ -59,12 +60,17 @@ pub(crate) async fn handle(routes: &Bot, ctx: Context) -> Outcome {
     }
 }
 
-/// Routes one update: a pre-checkout query or payment to the payment routes only, else a menu
+/// Routes one update: a pre-checkout query or payment to the payment routes only, a `my_chat_member`
+/// update to the membership routes only when the bot has any, else a menu
 /// tap, else the conversation or a route, then the automatic answer for a callback query nothing
 /// answered (except when the update must be retried).
 async fn route(routes: &Bot, ctx: Context) -> Outcome {
     within_update(async {
         if let Some(outcome) = payments::handle(routes, &ctx).await {
+            return outcome;
+        }
+
+        if let Some(outcome) = membership::handle(routes, &ctx).await {
             return outcome;
         }
 

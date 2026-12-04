@@ -41,6 +41,7 @@ Awaiting panics, instead of sending anything, in three cases:
 | `pre_checkout(payload, stars)` | A pre-checkout query for an invoice carrying this [payload](payments.md). |
 | `successful_payment(payload, stars)` | A message with a `successful_payment` whose charge id is `charge-<update_id>`. |
 | `refunded_payment(payload, stars)` | A message with a `refunded_payment` whose charge id is `charge-<update_id>`. |
+| `membership(Membership::Blocked)` | A `my_chat_member` update about the bot. `Blocked` and `Unblocked` happen in the sender's private chat; `Added`, `Removed` and `Changed` in the group `-1001000000001`, or the `.chat(..)` you set. See [the bot's membership](routing.md#the-bots-membership). |
 | `update(json!({ ... }))` | Sends this update as is. An `update_id` is added when it has none. |
 | `from(42)` | The sender's user id. Defaults to `1001`. |
 | `chat(-100)` | The chat id. Defaults to the sender's id. A negative id is a group the sender writes in. |

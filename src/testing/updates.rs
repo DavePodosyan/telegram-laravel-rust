@@ -13,7 +13,7 @@ use crate::conversation::store::{self, ConversationKey};
 use crate::menu::store::{self as menu_store, MenuKey};
 use crate::payments::{Payload, encode_payload};
 use crate::testing::fake::{FakeState, Tapped};
-use crate::{CallbackData, Conversation, Menu, Telegram, callback_data};
+use crate::{CallbackData, Conversation, Membership, Menu, Telegram, callback_data};
 
 const SECRET_HEADER: &str = "x-telegram-bot-api-secret-token";
 const ERROR_HEADER: &str = "x-telegram-laravel-error";
@@ -22,6 +22,9 @@ const ALLOW_ERRORS_HEADER: &str = "x-telegram-laravel-allow-errors";
 /// A fixed, non-zero date: Telegram treats a message dated `0` as inaccessible.
 const DATE: u64 = 1_700_000_000;
 const BOT_USER_ID: u64 = 999;
+
+/// The group a membership change happens in, unless the test picks a chat.
+const MEMBERSHIP_GROUP_ID: i64 = -1_001_000_000_001;
 
 /// Where automatic update ids start, far above the small ids tests pick with `update_id`.
 const FIRST_AUTOMATIC_UPDATE_ID: u64 = 1_000_000_000;
@@ -35,7 +38,7 @@ pub trait TelegramTestExt {
     /// Finish it with [`text`](UpdateBuilder::text), [`callback`](UpdateBuilder::callback),
     /// [`tap`](UpdateBuilder::tap), [`pre_checkout`](UpdateBuilder::pre_checkout),
     /// [`successful_payment`](UpdateBuilder::successful_payment),
-    /// [`refunded_payment`](UpdateBuilder::refunded_payment) or [`update`](UpdateBuilder::update),
+    /// [`refunded_payment`](UpdateBuilder::refunded_payment), [`membership`](UpdateBuilder::membership) or [`update`](UpdateBuilder::update),
     /// then `.await` it.
     fn telegram(&self) -> UpdateBuilder<'_>;
 }
@@ -62,12 +65,24 @@ enum Kind {
     PreCheckout { payload: String, stars: u32 },
     Paid { payload: String, stars: u32 },
     Refunded { payload: String, stars: u32 },
+    Membership(Membership),
     Raw(Value),
 }
 
 impl Kind {
     fn is_payment(&self) -> bool {
         matches!(self, Self::Paid { .. } | Self::Refunded { .. })
+    }
+
+    /// The chat the update happens in when the test picks none: the sender's own, except a group
+    /// for the bot's changes in one.
+    fn default_chat(&self) -> Option<i64> {
+        match self {
+            Self::Membership(Membership::Added | Membership::Removed | Membership::Changed) => {
+                Some(MEMBERSHIP_GROUP_ID)
+            }
+            _ => None,
+        }
     }
 }
 
@@ -160,6 +175,15 @@ impl UpdateBuilder<'_> {
             payload: encoded(&payload),
             stars,
         });
+        self
+    }
+
+    /// Sends a `my_chat_member` update for `change` to the bot, from the sender.
+    ///
+    /// `Blocked` and `Unblocked` happen in the sender's private chat; `Added`, `Removed` and
+    /// `Changed` in a group, as the group's `-1001000000001` unless [`chat`](Self::chat) picks one.
+    pub fn membership(mut self, change: Membership) -> Self {
+        self.kind = Some(Kind::Membership(change));
         self
     }
 
@@ -268,7 +292,7 @@ fn encoded(payload: &impl Payload) -> String {
 /// The update JSON for `kind`. A button press lands on `tapped`, or message `1` with no text.
 fn build(kind: &Kind, from: u64, chat: Option<i64>, topic: Option<i32>, tapped: Option<&Tapped>) -> Value {
     let user = json!({"id": from, "is_bot": false, "first_name": "Test"});
-    let chat_id = chat.unwrap_or(from as i64);
+    let chat_id = chat.or(kind.default_chat()).unwrap_or(from as i64);
     let chat = if topic.is_some() {
         json!({"id": chat_id, "type": "supergroup", "title": "Test forum", "is_forum": true})
     } else if chat_id < 0 {
@@ -311,6 +335,16 @@ fn build(kind: &Kind, from: u64, chat: Option<i64>, topic: Option<i32>, tapped: 
                 "telegram_payment_charge_id": "",
             },
         }}),
+        Kind::Membership(change) => {
+            let (old, new) = membership_statuses(*change);
+            let bot = json!({"id": BOT_USER_ID, "is_bot": true, "first_name": "Bot"});
+
+            json!({"my_chat_member": {
+                "chat": chat, "from": user, "date": DATE,
+                "old_chat_member": member_of(old, &bot),
+                "new_chat_member": member_of(new, &bot),
+            }})
+        }
         Kind::Raw(update) => update.clone(),
     };
 
@@ -326,7 +360,7 @@ fn build(kind: &Kind, from: u64, chat: Option<i64>, topic: Option<i32>, tapped: 
     let message = match kind {
         Kind::Text(_) | Kind::Paid { .. } | Kind::Refunded { .. } => update.get_mut("message"),
         Kind::Callback(_) | Kind::Tap(_) => update.pointer_mut("/callback_query/message"),
-        Kind::PreCheckout { .. } | Kind::Raw(_) => None,
+        Kind::PreCheckout { .. } | Kind::Membership(_) | Kind::Raw(_) => None,
     };
 
     if let (Some(topic), Some(message)) = (topic, message.and_then(Value::as_object_mut)) {
@@ -344,6 +378,31 @@ fn build(kind: &Kind, from: u64, chat: Option<i64>, topic: Option<i32>, tapped: 
     }
 
     update
+}
+
+/// The bot's old and new status in the chat for a change.
+fn membership_statuses(change: Membership) -> (&'static str, &'static str) {
+    match change {
+        Membership::Blocked => ("member", "kicked"),
+        Membership::Unblocked => ("kicked", "member"),
+        Membership::Added => ("left", "member"),
+        Membership::Removed => ("member", "left"),
+        _ => ("member", "administrator"),
+    }
+}
+
+/// The bot as a chat member with `status`.
+fn member_of(status: &str, bot: &Value) -> Value {
+    match status {
+        "kicked" => json!({"status": "kicked", "user": bot, "until_date": 0}),
+        "administrator" => json!({
+            "status": "administrator", "user": bot, "can_be_edited": false, "is_anonymous": false,
+            "can_manage_chat": true, "can_delete_messages": true, "can_manage_video_chats": false,
+            "can_restrict_members": false, "can_promote_members": false, "can_change_info": false,
+            "can_invite_users": true, "can_send_welcome_messages": false,
+        }),
+        status => json!({"status": status, "user": bot}),
+    }
 }
 
 /// Names a payment's charge after the update: `charge-<update_id>`.
