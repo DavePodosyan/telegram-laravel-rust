@@ -56,8 +56,8 @@ pub trait Handler<Args>: Clone + Send + Sync + 'static {
 /// ```
 #[diagnostic::on_unimplemented(
     message = "`{Self}` isn't a typed Telegram handler",
-    label = "expected `async fn(Context, T, Inject<A>, …) -> laravel::Result<()>`",
-    note = "a typed route's handler takes `Context`, then the decoded value, then up to 8 `Inject<T>` services, and returns `laravel::Result<()>` or `()`"
+    label = "expected `async fn(Context, T, Inject<S>, …) -> laravel::Result<()>`",
+    note = "a typed route's handler takes `Context`, then the decoded value `T`, then up to 8 `Inject<S>` services, and returns `laravel::Result<()>` or `()`"
 )]
 pub trait DataHandler<T, Args>: Clone + Send + Sync + 'static {
     fn call(&self, ctx: Context, value: T) -> BoxFuture;
