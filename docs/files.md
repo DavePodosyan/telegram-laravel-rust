@@ -37,7 +37,7 @@ The Bot API lets a bot download files up to 20 MB. A larger file fails before an
 
 ## Uploading
 
-To send a file, use frankenstein's `InputFile` with the usual send methods, such as `send_document`. See [sending messages](sending.md).
+To send a file, see [sending files](sending.md#sending-files).
 
 ## Testing
 

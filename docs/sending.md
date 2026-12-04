@@ -137,6 +137,43 @@ impl SendAnnouncement {
 
 See [running a bot](running.md#broadcasting-from-a-job) for checking the limit with `pace` before sending.
 
+## Sending files
+
+In a handler, `ctx.reply_photo`, `reply_document`, `reply_video`, `reply_audio`, `reply_voice` and `reply_animation` send a file to the update's chat, in its forum topic if it has one. Outside handlers, the same sends are `photo`, `document`, `video`, `audio`, `voice` and `animation` on a client, which also take the chat:
+
+```rust
+use std::path::Path;
+use telegram_laravel::prelude::*;
+
+async fn report(ctx: Context) -> laravel::Result<()> {
+    ctx.reply_document(Path::new("storage/report.pdf"))
+        .caption("<b>Monthly report</b>")
+        .html()
+        .await?;
+
+    Ok(())
+}
+
+async fn announce(telegram: Inject<Telegram>) -> laravel::Result<()> {
+    telegram.photo(42, "https://example.com/cat.jpg").silent().await?;
+
+    Ok(())
+}
+```
+
+The `file` is one of:
+
+- a `&str` or `String`: a file ID or a URL, which Telegram fetches itself;
+- a `&Path` or `PathBuf`: a file on disk, uploaded with the call;
+- a [`FileRef`](files.md), such as `ctx.file().unwrap()`, to send back what someone sent you;
+- frankenstein's `FileUpload`.
+
+A string is never read as a path, so wrap a path in `Path::new`. When the file can't be read, the call fails with an error that names the path.
+
+The builder takes `.caption(text)`, `.html()` or `.markdown()` for the caption's format, `.keyboard(..)` like `ctx.reply`, and `.silent()`. Telegram's other options are available through frankenstein's `send_photo` and the like.
+
+In tests, a path shows up in the params as `{"path": ..}` and the file isn't opened. See [testing](testing.md).
+
 ## Pacing
 
 Calls wait for Telegram's flood limits before they go out: 30 a second for the bot, 3 messages every 3 seconds to a private chat, and 20 a minute to a group or channel. A call that would wait longer than the bot's budget, 10 seconds unless `TELEGRAM_MAX_WAIT` says otherwise, returns a `429` `Error::Api` instead, with `parameters.retry_after` set to the seconds to wait. Telegram's own `429`s are retried when they fit the budget.

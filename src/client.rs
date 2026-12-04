@@ -16,6 +16,7 @@ use tokio::sync::OnceCell;
 
 use crate::config::env_prefix;
 use crate::errors::into_laravel;
+use crate::media::{Media, MediaBuilder, MediaKind};
 use crate::pacing::{self, Chat};
 use crate::payments::invoice::{STARS, price};
 use crate::payments::{InvoiceBuilder, Payload, encode_payload};
@@ -291,6 +292,54 @@ impl Client {
             description.into(),
             payload,
             stars,
+        )
+    }
+
+    /// Sends a photo to `chat_id`.
+    ///
+    /// `file` is a file ID or URL, a path to upload, or a received [`FileRef`](crate::FileRef).
+    pub fn photo(&self, chat_id: impl Into<ChatId>, file: impl Into<Media>) -> MediaBuilder {
+        MediaBuilder::new(self.clone(), Ok(chat_id.into()), None, MediaKind::Photo, file.into())
+    }
+
+    /// Sends a document to `chat_id`.
+    ///
+    /// `file` is a file ID or URL, a path to upload, or a received [`FileRef`](crate::FileRef).
+    pub fn document(&self, chat_id: impl Into<ChatId>, file: impl Into<Media>) -> MediaBuilder {
+        MediaBuilder::new(self.clone(), Ok(chat_id.into()), None, MediaKind::Document, file.into())
+    }
+
+    /// Sends a video to `chat_id`.
+    ///
+    /// `file` is a file ID or URL, a path to upload, or a received [`FileRef`](crate::FileRef).
+    pub fn video(&self, chat_id: impl Into<ChatId>, file: impl Into<Media>) -> MediaBuilder {
+        MediaBuilder::new(self.clone(), Ok(chat_id.into()), None, MediaKind::Video, file.into())
+    }
+
+    /// Sends an audio file to `chat_id`.
+    ///
+    /// `file` is a file ID or URL, a path to upload, or a received [`FileRef`](crate::FileRef).
+    pub fn audio(&self, chat_id: impl Into<ChatId>, file: impl Into<Media>) -> MediaBuilder {
+        MediaBuilder::new(self.clone(), Ok(chat_id.into()), None, MediaKind::Audio, file.into())
+    }
+
+    /// Sends a voice note to `chat_id`.
+    ///
+    /// `file` is a file ID or URL, a path to upload, or a received [`FileRef`](crate::FileRef).
+    pub fn voice(&self, chat_id: impl Into<ChatId>, file: impl Into<Media>) -> MediaBuilder {
+        MediaBuilder::new(self.clone(), Ok(chat_id.into()), None, MediaKind::Voice, file.into())
+    }
+
+    /// Sends an animation to `chat_id`.
+    ///
+    /// `file` is a file ID or URL, a path to upload, or a received [`FileRef`](crate::FileRef).
+    pub fn animation(&self, chat_id: impl Into<ChatId>, file: impl Into<Media>) -> MediaBuilder {
+        MediaBuilder::new(
+            self.clone(),
+            Ok(chat_id.into()),
+            None,
+            MediaKind::Animation,
+            file.into(),
         )
     }
 

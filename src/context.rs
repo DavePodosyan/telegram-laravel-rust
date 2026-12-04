@@ -12,6 +12,7 @@ use crate::client::Client;
 use crate::conversation::{ConversationKey, Intent, store};
 use crate::edit::EditBuilder;
 use crate::files::FileRef;
+use crate::media::{Media, MediaBuilder, MediaKind};
 use crate::payments::routes::invoice_payload;
 use crate::payments::{InvoiceBuilder, Payload, decode_payload};
 use crate::reply::{AnswerCallbackBuilder, ReplyBuilder};
@@ -248,6 +249,84 @@ impl Context {
     /// Replies in the update's chat.
     pub fn reply(&self, text: impl Into<String>) -> ReplyBuilder {
         ReplyBuilder::new(self.clone(), text.into())
+    }
+
+    /// Replies with a photo in the update's chat, in its forum topic if it has one.
+    ///
+    /// `file` is a file ID or URL, a path to upload, or a received [`FileRef`](crate::FileRef).
+    pub fn reply_photo(&self, file: impl Into<Media>) -> MediaBuilder {
+        MediaBuilder::new(
+            self.0.client.clone(),
+            self.chat_id().map(ChatId::Integer),
+            self.topic_id(),
+            MediaKind::Photo,
+            file.into(),
+        )
+    }
+
+    /// Replies with a document in the update's chat, in its forum topic if it has one.
+    ///
+    /// `file` is a file ID or URL, a path to upload, or a received [`FileRef`](crate::FileRef).
+    pub fn reply_document(&self, file: impl Into<Media>) -> MediaBuilder {
+        MediaBuilder::new(
+            self.0.client.clone(),
+            self.chat_id().map(ChatId::Integer),
+            self.topic_id(),
+            MediaKind::Document,
+            file.into(),
+        )
+    }
+
+    /// Replies with a video in the update's chat, in its forum topic if it has one.
+    ///
+    /// `file` is a file ID or URL, a path to upload, or a received [`FileRef`](crate::FileRef).
+    pub fn reply_video(&self, file: impl Into<Media>) -> MediaBuilder {
+        MediaBuilder::new(
+            self.0.client.clone(),
+            self.chat_id().map(ChatId::Integer),
+            self.topic_id(),
+            MediaKind::Video,
+            file.into(),
+        )
+    }
+
+    /// Replies with an audio file in the update's chat, in its forum topic if it has one.
+    ///
+    /// `file` is a file ID or URL, a path to upload, or a received [`FileRef`](crate::FileRef).
+    pub fn reply_audio(&self, file: impl Into<Media>) -> MediaBuilder {
+        MediaBuilder::new(
+            self.0.client.clone(),
+            self.chat_id().map(ChatId::Integer),
+            self.topic_id(),
+            MediaKind::Audio,
+            file.into(),
+        )
+    }
+
+    /// Replies with a voice note in the update's chat, in its forum topic if it has one.
+    ///
+    /// `file` is a file ID or URL, a path to upload, or a received [`FileRef`](crate::FileRef).
+    pub fn reply_voice(&self, file: impl Into<Media>) -> MediaBuilder {
+        MediaBuilder::new(
+            self.0.client.clone(),
+            self.chat_id().map(ChatId::Integer),
+            self.topic_id(),
+            MediaKind::Voice,
+            file.into(),
+        )
+    }
+
+    /// Replies with an animation in the update's chat, in its forum topic if it has one.
+    ///
+    /// `file` is a file ID or URL, a path to upload, or a received [`FileRef`](crate::FileRef).
+    pub fn reply_animation(&self, file: impl Into<Media>) -> MediaBuilder {
+        MediaBuilder::new(
+            self.0.client.clone(),
+            self.chat_id().map(ChatId::Integer),
+            self.topic_id(),
+            MediaKind::Animation,
+            file.into(),
+        )
     }
 
     /// Sends an invoice for `stars` Telegram Stars to the update's chat, in its forum topic if it has one.
