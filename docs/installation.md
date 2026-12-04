@@ -2,7 +2,7 @@
 
 | telegram-laravel | laravel-rust | frankenstein |
 | --- | --- | --- |
-| 0.1.x | 0.1.5 - 0.1.x | 0.54 (Bot API 10.5) |
+| 0.1.x | 0.2.x | 0.54 (Bot API 10.5) |
 
 Add the crate to your application:
 
@@ -102,7 +102,7 @@ In tests, with `Telegram::fake()`, a failing handler answers `500` with the erro
 
 ## Slow handlers
 
-Laravel Rust gives each request 30 seconds by default and answers `503 Service Unavailable` after that. Telegram treats a `503` like any other failure and sends the update again, so a slow handler can run twice. Keep handlers short: reply quickly and hand slow work to a queued job, as `docs/queues.md` in the `laravel-rust` crate describes. Waiting for Telegram's flood limits counts too, up to the bot's [wait budget](running.md#the-wait-budget). Queued update handling built into this package comes in a later milestone.
+Laravel Rust gives each request 30 seconds by default and answers `503 Service Unavailable` after that. Telegram treats a `503` like any other failure and sends the update again, so a slow handler can run twice. Keep handlers short: reply quickly and hand slow work to a queued job, as `docs/queues.md` in the `laravel-rust` crate describes. Waiting for Telegram's flood limits counts too, up to the bot's [wait budget](running.md#the-wait-budget).
 
 ## Several servers
 

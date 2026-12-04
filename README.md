@@ -101,7 +101,7 @@ Its `/burst` command sends 40 messages from a queued job chain, so it only works
 
 | telegram-laravel | laravel-rust | frankenstein |
 | --- | --- | --- |
-| 0.1.x | 0.1.5 - 0.1.x | 0.54 (Bot API 10.5) |
+| 0.1.x | 0.2.x | 0.54 (Bot API 10.5) |
 
 ## Versioning
 
