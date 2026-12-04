@@ -29,6 +29,8 @@
 //!
 //! ```ignore
 //! // needs a full Laravel Rust application, so it can't compile standalone
+//! use telegram_laravel::TelegramServiceProvider;
+//!
 //! providers.add(TelegramServiceProvider::routes(routes::telegram::routes));
 //! ```
 //!
