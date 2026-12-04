@@ -2,8 +2,9 @@
 //! [`frankenstein`] Bot API client.
 //!
 //! You declare routes and handlers, and the crate adds the webhook and long polling, middleware,
-//! typed buttons, inline menus, conversations, a [`Telegram`] service, pacing to Telegram's flood
-//! limits, console commands for the webhook and the command menu, and a test fake. The full Bot API
+//! typed buttons, reply keyboards, inline menus, conversations, files, inline mode, a [`Telegram`]
+//! service, pacing to Telegram's flood limits, console commands for the webhook and the command
+//! menu, and a test fake. The full Bot API
 //! client is re-exported as [`api`], so every method and type Telegram offers is available as soon
 //! as frankenstein supports it. This is a bot framework; it is not a Laravel notification channel.
 //!
@@ -47,6 +48,7 @@
 //! - [Conversations](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/conversations.md): multi-step exchanges that wait for answers
 //! - [Payments](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/payments.md): Telegram Stars invoices, checks, delivery and refunds
 //! - [Files](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/files.md): finding and downloading what people send
+//! - [Inline mode](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/inline-mode.md): answering `@yourbot query` and chosen results
 //! - [Sending messages](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/sending.md): the `Telegram` service outside handlers
 //! - [Running a bot](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/running.md): polling, the webhook and command menu commands
 //! - [Multiple bots](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/multiple-bots.md)

@@ -127,6 +127,22 @@ const APIS: &[&str] = &[
     "ctx.payment()?.telegram_payment_charge_id",
     "ctx.file()",
     "ctx.download(&file.id)",
+    "ctx.reply_photo(file)",
+    "`.caption(..)`, `.html()`, `.keyboard(..)` and `.silent()`",
+    "ReplyKeyboard::new().row([",
+    "bot.text(\"⚙️ Settings\", handler)",
+    "ReplyKeyboard::remove()",
+    "bot.membership(handler)",
+    "`Membership::Blocked`",
+    "bot.inline_query(handler)",
+    "ctx.inline_query()",
+    "ctx.answer_inline(results)",
+    "InlineResult::article(",
+    ".cache_time(",
+    ".membership(Membership::Blocked)",
+    ".inline_query(\"cats\")",
+    "assert_answered_inline(|p| ..)",
+    "assert_not_answered_inline()",
     "use telegram_laravel::testing::prelude::*;",
     "app.swap(Telegram::fake())",
     "app.telegram()",
@@ -175,6 +191,10 @@ where
         Err(decline("Sold out"))
     }
 
+    async fn membership(_ctx: Context, _change: Membership) -> laravel::Result<()> {
+        Ok(())
+    }
+
     async fn middleware(ctx: Context, next: Next) -> laravel::Result<()> {
         next.run(ctx).await
     }
@@ -192,6 +212,9 @@ where
     bot.command("signup", start::<C>);
     bot.pre_checkout(typed::<P>);
     bot.paid(typed::<P>);
+    bot.text("⚙️ Settings", handler);
+    bot.membership(membership);
+    bot.inline_query(handler);
 
     let _ = (T::PREFIX, P::PREFIX, C::CAPTURES_EVERYTHING);
     let _ = (M::render, M::tap, C::start, C::handle);
@@ -210,6 +233,18 @@ where
     ctx.open(M::default()).await?;
     ctx.start(C::default()).await?;
     ctx.invoice("Pro", "30 days of Pro", &payload, 250).await?;
+    ctx.reply_photo("https://example.com/cat.jpg")
+        .caption("A cat")
+        .html()
+        .silent()
+        .await?;
+    let keyboard = ReplyKeyboard::new().row(["⚙️ Settings", "❓ Help"]).resize();
+    ctx.reply("What next?").keyboard(keyboard).await?;
+    ctx.reply("Done").keyboard(ReplyKeyboard::remove()).await?;
+    let _ = Membership::Blocked;
+    let query = ctx.inline_query().unwrap_or_default();
+    let result = InlineResult::article("1", query, query);
+    ctx.answer_inline([result]).cache_time(60).personal().await?;
     let _ = &ctx.payment()?.telegram_payment_charge_id;
     let file: Option<telegram_laravel::FileRef> = ctx.file();
     if let Some(file) = file {
@@ -230,6 +265,8 @@ where
     app.telegram().callback("raw").await;
     app.telegram().pre_checkout(payload.clone(), 250).await;
     app.telegram().successful_payment(payload, 250).await;
+    app.telegram().membership(Membership::Blocked).await;
+    app.telegram().inline_query("cats").await;
     app.telegram().update(json!({})).allow_errors().await;
     app.telegram().conversation::<C>().await;
     app.telegram().menu::<M>().await;
@@ -240,6 +277,8 @@ where
     fake.assert_nothing_sent();
     fake.assert_approved();
     fake.assert_declined("Sold out");
+    fake.assert_answered_inline(|p| p["results"][0]["title"] == "Cats");
+    fake.assert_not_answered_inline();
 
     Ok(())
 }
@@ -348,7 +387,11 @@ fn unindent(code: &str) -> String {
 fn skill_sketches_are_the_compiled_ones() {
     let compiled = unindent(include_str!("skill/sketches.rs"));
 
-    for marker in ["impl Menu for", "impl Conversation for", "Keyboard::new()"] {
+    for marker in [
+        "impl Menu for",
+        "impl Conversation for",
+        "let keyboard = Keyboard::new()",
+    ] {
         let sketches = sketches_marked(marker);
 
         assert_eq!(sketches.len(), 1, "SKILL.md has one sketch with `{marker}`");

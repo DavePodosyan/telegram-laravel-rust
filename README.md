@@ -1,6 +1,6 @@
 # telegram-laravel
 
-Telegram bots for [Laravel Rust](https://crates.io/crates/laravel-rust), built on the [frankenstein](https://crates.io/crates/frankenstein) Bot API client. You declare routes and handlers, the crate adds the webhook and long polling, middleware, typed buttons, inline menus, conversations, a `Telegram` service, pacing to Telegram's flood limits, console commands for the webhook and the command menu, and a test fake. Every Bot API method is available through frankenstein, which is re-exported as `telegram_laravel::api`.
+Telegram bots for [Laravel Rust](https://crates.io/crates/laravel-rust), built on the [frankenstein](https://crates.io/crates/frankenstein) Bot API client. You declare routes and handlers, the crate adds the webhook and long polling, middleware, typed buttons, reply keyboards, inline menus, conversations, sending files, inline mode, membership updates, a `Telegram` service, pacing to Telegram's flood limits, console commands for the webhook and the command menu, and a test fake. Every Bot API method is available through frankenstein, which is re-exported as `telegram_laravel::api`.
 
 This crate is a bot framework: routes, handlers, conversations and menus for bots people talk to. For a Laravel notification channel that sends Telegram messages, see [`laravel-telegram`](https://crates.io/crates/laravel-telegram).
 
@@ -92,6 +92,7 @@ Its `/burst` command sends 40 messages from a queued job chain, so it only works
 - [Conversations](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/conversations.md): multi-step exchanges that wait for the person's answers
 - [Payments](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/payments.md): Telegram Stars invoices, checking before the charge, delivering and refunds
 - [Files](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/files.md): finding and downloading what people send
+- [Inline mode](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/inline-mode.md): answering `@yourbot query` and hearing about the chosen result
 - [Sending messages](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/sending.md): the `Telegram` service outside handlers, errors and pacing
 - [Running a bot](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/running.md): polling, the webhook and command menu commands, and flood limits
 - [Multiple bots](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/multiple-bots.md)
@@ -101,6 +102,7 @@ Its `/burst` command sends 40 messages from a queued job chain, so it only works
 
 | telegram-laravel | laravel-rust | frankenstein |
 | --- | --- | --- |
+| 0.2.x | 0.2.x | 0.54 (Bot API 10.5) |
 | 0.1.x | 0.2.x | 0.54 (Bot API 10.5) |
 
 ## Versioning
