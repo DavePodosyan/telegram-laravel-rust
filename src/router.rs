@@ -34,6 +34,7 @@ type Predicate = Box<dyn Fn(&Context) -> bool + Send + Sync>;
 enum Kind {
     Command(String),
     Message,
+    Text(String),
     Callback(String),
     CallbackData {
         prefix: &'static str,
@@ -144,6 +145,26 @@ impl Bot {
         H: Handler<A>,
     {
         self.add(Kind::Message, handler)
+    }
+
+    /// Runs `handler` for a new message whose text, trimmed, is exactly `text`, such as a
+    /// [reply keyboard](crate::ReplyKeyboard) button's label. The match is case-sensitive.
+    ///
+    /// Like a command, it ends the person's conversation. [`bot.message(..)`](Self::message)
+    /// routes skip the text. Routes with the same text are tried in order.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `text` is empty or only whitespace.
+    pub fn text<H, A>(&mut self, text: &str, handler: H) -> &mut Route
+    where
+        H: Handler<A>,
+    {
+        if text.trim().is_empty() {
+            panic!("Telegram text route is empty. Pass the button's label: bot.text(\"⚙️ Settings\", ..).");
+        }
+
+        self.add(Kind::Text(text.trim().to_owned()), handler)
     }
 
     /// Runs `handler` for a callback query whose data starts with `prefix`. An empty prefix matches every callback query with data.
@@ -418,15 +439,28 @@ impl Bot {
     ///
     /// Without a `username`, commands addressed with `@` match no `command` route.
     pub(crate) fn find(&self, ctx: &Context, username: Option<&str>) -> Option<Match> {
+        let claimed = self.claims_text(ctx);
+
         self.routes
             .iter()
             .chain(&self.fallback)
-            .find_map(|route| route.matches(ctx, username))
+            .find_map(|route| route.matches(ctx, username, claimed))
+    }
+
+    /// Whether the message's trimmed text is the text of a `text` route, which `message` routes leave alone.
+    fn claims_text(&self, ctx: &Context) -> bool {
+        let Some(text) = ctx.message().and_then(|message| message.text.as_deref()).map(str::trim) else {
+            return false;
+        };
+
+        self.routes
+            .iter()
+            .any(|route| matches!(&route.kind, Kind::Text(claimed) if claimed == text))
     }
 
     /// The first payment route, in registration order, that matches the update's invoice payload.
     pub(crate) fn find_payment(&self, ctx: &Context) -> Option<Match> {
-        self.payments.iter().find_map(|route| route.matches(ctx, None))
+        self.payments.iter().find_map(|route| route.matches(ctx, None, false))
     }
 
     /// Whether a `pre_checkout` or `paid` route claims the invoice payload's prefix but none of
@@ -498,7 +532,7 @@ impl Route {
         self
     }
 
-    fn matches(&self, ctx: &Context, username: Option<&str>) -> Option<Match> {
+    fn matches(&self, ctx: &Context, username: Option<&str>, claimed: bool) -> Option<Match> {
         let (command_args, callback_data) = match &self.kind {
             Kind::Command(name) => {
                 let command = Command::parse(ctx)?;
@@ -512,7 +546,14 @@ impl Route {
             Kind::Message => {
                 ctx.message()?;
 
-                if Command::parse(ctx).is_some() {
+                if claimed || Command::parse(ctx).is_some() {
+                    return None;
+                }
+
+                (None, None)
+            }
+            Kind::Text(text) => {
+                if ctx.message()?.text.as_deref()?.trim() != text {
                     return None;
                 }
 
@@ -586,7 +627,7 @@ impl Route {
             interrupts: self.ends_conversation
                 || matches!(
                     self.kind,
-                    Kind::Command(_) | Kind::Callback(_) | Kind::CallbackData { .. }
+                    Kind::Command(_) | Kind::Text(_) | Kind::Callback(_) | Kind::CallbackData { .. }
                 ),
         })
     }

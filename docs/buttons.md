@@ -162,6 +162,48 @@ ctx.reply("Do you agree?").keyboard(keyboard).await?;
 
 Building a button never fails. When a value can't be encoded, because a field type isn't supported or it's over 64 bytes, awaiting the reply or edit that carries it fails with the reason before anything is sent. `.keyboard(..)` also still takes frankenstein's `InlineKeyboardMarkup` and the other markups, as [handlers](handlers.md#replying) describes.
 
+## Reply keyboards
+
+`ReplyKeyboard` replaces the person's own keyboard. Pressing one of its buttons sends the button's label as an ordinary message, which a `bot.text(..)` route handles:
+
+```rust
+use telegram_laravel::prelude::*;
+
+async fn menu(ctx: Context) -> laravel::Result<()> {
+    ctx.reply("What next?")
+        .keyboard(
+            ReplyKeyboard::new()
+                .row(["⚙️ Settings", "❓ Help"])
+                .row([KeyButton::contact("Share my number")])
+                .resize()
+                .placeholder("Pick one"),
+        )
+        .await?;
+
+    Ok(())
+}
+
+fn routes(bot: &mut Bot) {
+    bot.command("menu", menu);
+    bot.text("⚙️ Settings", settings::show);
+    bot.text("❓ Help", help::show);
+}
+```
+
+A string in `.row(..)` is a text button. `KeyButton::contact(text)` and `KeyButton::location(text)` ask the person to share their phone number or location. The shared contact or location arrives as a message without text, for a `bot.message(..)` route.
+
+| Option | Effect |
+| --- | --- |
+| `.resize()` | fits the keyboard to its buttons |
+| `.one_time()` | hides the keyboard after one press |
+| `.persistent()` | keeps the keyboard shown when the person closes it |
+| `.placeholder(text)` | the hint in the input field |
+| `.selective()` | shows it only to the people the message mentions or replies to |
+
+Take the keyboard away with `ctx.reply("Done").keyboard(ReplyKeyboard::remove())`.
+
+A `text` route matches a message whose text, trimmed, is exactly the registered text, case-sensitive. Like a command, it ends the person's [conversation](conversations.md#interrupting). `bot.message(..)` catch-alls skip text that a `text` route claims, wherever they're registered. See [routing](routing.md#matching-rules).
+
 ## Editing the tapped message
 
 `ctx.edit(text)` changes the message whose button was tapped:

@@ -1,4 +1,6 @@
-use frankenstein::types::{InlineKeyboardButton, InlineKeyboardMarkup, ReplyMarkup};
+use frankenstein::types::{
+    InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove, ReplyMarkup,
+};
 
 use crate::callback_data::{self, CallbackData};
 use crate::reply::IntoReplyMarkup;
@@ -117,5 +119,131 @@ impl Button {
             Action::Data(Err(error)) => return Err(laravel::abort_with(500, error)),
             Action::Url(url) => button.url(url).build(),
         })
+    }
+}
+
+/// A keyboard that replaces the person's own, built row by row.
+///
+/// Pressing a text button sends its label as a message, which a
+/// [`bot.text(..)`](crate::Bot::text) route can handle.
+///
+/// ```
+/// # use telegram_laravel::{KeyButton, ReplyKeyboard};
+/// let keyboard = ReplyKeyboard::new()
+///     .row(["⚙️ Settings", "❓ Help"])
+///     .row([KeyButton::contact("Share my number")])
+///     .resize()
+///     .placeholder("Pick one");
+/// ```
+#[derive(Clone, Default)]
+#[must_use]
+pub struct ReplyKeyboard {
+    rows: Vec<Vec<KeyButton>>,
+    persistent: bool,
+    resize: bool,
+    one_time: bool,
+    selective: bool,
+    placeholder: Option<String>,
+}
+
+impl ReplyKeyboard {
+    /// A keyboard without buttons.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds a row of buttons below the earlier ones. Strings become text buttons.
+    pub fn row<B: Into<KeyButton>>(mut self, buttons: impl IntoIterator<Item = B>) -> Self {
+        self.rows.push(buttons.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// Fits the keyboard to its buttons instead of the default height.
+    pub fn resize(mut self) -> Self {
+        self.resize = true;
+        self
+    }
+
+    /// Hides the keyboard after one press.
+    pub fn one_time(mut self) -> Self {
+        self.one_time = true;
+        self
+    }
+
+    /// Keeps the keyboard shown when the person closes it.
+    pub fn persistent(mut self) -> Self {
+        self.persistent = true;
+        self
+    }
+
+    /// The hint shown in the input field while the keyboard is visible.
+    pub fn placeholder(mut self, text: impl Into<String>) -> Self {
+        self.placeholder = Some(text.into());
+        self
+    }
+
+    /// Shows the keyboard only to the people the message mentions or replies to.
+    pub fn selective(mut self) -> Self {
+        self.selective = true;
+        self
+    }
+
+    /// What to send as `.keyboard(..)` to take the keyboard away.
+    pub fn remove() -> ReplyKeyboardRemove {
+        ReplyKeyboardRemove::builder().remove_keyboard(true).build()
+    }
+}
+
+impl IntoReplyMarkup for ReplyKeyboard {
+    fn into_reply_markup(self) -> laravel::Result<ReplyMarkup> {
+        let keyboard = self
+            .rows
+            .into_iter()
+            .map(|row| row.into_iter().map(|button| button.0).collect())
+            .collect();
+
+        Ok(ReplyMarkup::ReplyKeyboardMarkup(
+            ReplyKeyboardMarkup::builder()
+                .keyboard(keyboard)
+                .maybe_is_persistent(self.persistent.then_some(true))
+                .maybe_resize_keyboard(self.resize.then_some(true))
+                .maybe_one_time_keyboard(self.one_time.then_some(true))
+                .maybe_selective(self.selective.then_some(true))
+                .maybe_input_field_placeholder(self.placeholder)
+                .build(),
+        ))
+    }
+}
+
+/// One button of a [`ReplyKeyboard`]. A `&str` or `String` converts to a text button.
+#[derive(Clone)]
+pub struct KeyButton(KeyboardButton);
+
+impl KeyButton {
+    /// A button that sends its label as a message.
+    pub fn text(text: impl Into<String>) -> Self {
+        Self(KeyboardButton::builder().text(text).build())
+    }
+
+    /// A button that sends the person's phone number after they agree.
+    pub fn contact(text: impl Into<String>) -> Self {
+        Self(KeyboardButton::builder().text(text).request_contact(true).build())
+    }
+
+    /// A button that sends the person's location after they agree.
+    pub fn location(text: impl Into<String>) -> Self {
+        Self(KeyboardButton::builder().text(text).request_location(true).build())
+    }
+}
+
+impl From<&str> for KeyButton {
+    fn from(text: &str) -> Self {
+        Self::text(text)
+    }
+}
+
+impl From<String> for KeyButton {
+    fn from(text: String) -> Self {
+        Self::text(text)
     }
 }

@@ -31,6 +31,7 @@ pub fn routes(bot: &mut Bot) {
 | --- | --- |
 | `bot.command("start", h)` | a new message whose text is `/start`, `/start args` or `/start@this_bot args` |
 | `bot.message(h)` | a new message that isn't a command, for this bot or any other |
+| `bot.text("⚙️ Settings", h)` | a new message whose text, trimmed, is exactly `⚙️ Settings`. See [reply keyboards](buttons.md#reply-keyboards). |
 | `bot.callback("cards:", h)` | a callback query whose data starts with `cards:` |
 | `bot.callback_data(h)`, where `h` takes a `Vote` | a callback query whose data has `Vote`'s prefix and decodes as a `Vote`. See [buttons](buttons.md). |
 | `bot.pre_checkout(h)`, where `h` takes an `Order` | a pre-checkout query whose invoice payload decodes as an `Order`. See [payments](payments.md). |
@@ -49,7 +50,7 @@ Each method returns the `Route`, so you can chain `.when(...)` onto it. `.ends_c
 | `.ends_conversation()` | When the route matches, it ends the person's [conversation](conversations.md) and runs, the way a command or callback route does. |
 | `.description("Start the bot")` | Lists a command in the bot's [command menu](#the-command-menu). |
 
-A person in a conversation has their messages and button taps go to the conversation first. A matching `command`, `callback` or `callback_data` route, or one marked `ends_conversation()`, ends the conversation and runs. A `message`, `update` or fallback route doesn't run for that update: the conversation answers it instead, unless it passes the update on with [`Flow::Pass`](conversations.md#capturing-everything). See [conversations](conversations.md).
+A person in a conversation has their messages and button taps go to the conversation first. A matching `command`, `text`, `callback` or `callback_data` route, or one marked `ends_conversation()`, ends the conversation and runs. A `message`, `update` or fallback route doesn't run for that update: the conversation answers it instead, unless it passes the update on with [`Flow::Pass`](conversations.md#capturing-everything). See [conversations](conversations.md).
 
 ## Matching rules
 
@@ -61,6 +62,7 @@ A person in a conversation has their messages and button taps go to the conversa
 - A command addressed to another bot, such as `/start@other_bot`, is ignored: it matches no `command` route and no `message` route. Only `update` routes and the fallback see it. The same goes for every addressed command while the bot's username is unknown.
 - Text that starts with `/` is always a command, so `bot.message(h)` doesn't see `/unknown`. Register a `fallback` to answer unknown commands.
 - `ctx.command_args()` is the text after the command word, trimmed. It is `None` when nothing follows, so `/start`, `/start   ` and `/start@this_bot` have no arguments, and `/start a b` has `a b`. The arguments may start on the next line.
+- A `text` route matches a message whose text, trimmed, equals the registered text. The match is case-sensitive and is against the whole text, so `"Help"` doesn't match `help` or `Help me`. A caption doesn't count. Routes with the same text are tried in registration order, so `.when(..)` can tell them apart. A `message` route doesn't see a message that any `text` route on the bot claims, even when that route's `.when(..)` rejects it. Registering a `text` route with empty or whitespace-only text panics when the routes are built.
 - A `callback` route matches when the query's data starts with the prefix, and `ctx.callback_data()` is the rest, which can be an empty string. A callback query without data never matches. An empty prefix, `callback("", h)`, matches every callback query that has data.
 - A `callback_data` route matches data that is its type's `PREFIX` or starts with `PREFIX:`, and only when the data decodes. Data that doesn't decode, such as an old button from before the type changed, goes on to later routes and the fallback, with a debug log naming the type and the error. `ctx.callback_data()` is the text after `PREFIX:`, and the handler receives the decoded value.
 - `update` and `fallback` match anything, including updates that have no sender or no chat, such as channel posts, anonymous poll answers or reaction counts. Middleware that runs before them, such as middleware registered at the top of the route file, should tolerate that instead of failing with `ctx.from()?`:
