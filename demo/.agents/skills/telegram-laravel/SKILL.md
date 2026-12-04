@@ -75,11 +75,24 @@ Keep handlers short: reply, then hand slow work to a queued job. A webhook reque
 
 **Middleware.** A middleware is `async fn(ctx: Context, next: Next) -> laravel::Result<()>`, then up to 8 `Inject<T>` arguments. It calls `next.run(ctx).await` to go on; returning without calling it stops the update. `ctx.set(value)` shares a value with later handlers, which read it with `ctx.get::<T>()?`.
 
-**Buttons.** Put a typed value on a button instead of a hand-built string. A `CallbackData` type derives `Serialize` and `Deserialize` and sets a short `CallbackData::PREFIX` (no `:`). Build buttons with `Button::data`, send them with `ctx.reply(..).keyboard(keyboard)`, route taps with `bot.callback_data::<T, _>(handler)`, and read the value with `ctx.data::<T>()?`. Never change a `PREFIX`, rename a variant or reorder fields: old buttons stay in chats (`buttons.md`, "Changing a type").
+**Buttons.** Put a typed value on a button instead of a hand-built string. A `CallbackData` type derives `Serialize` and `Deserialize` and sets a short `CallbackData::PREFIX` (no `:`). Build buttons with `Button::data`, send them with `ctx.reply(..).keyboard(keyboard)` and route taps with `bot.callback_data(handler)`. The handler takes the decoded value after `Context`, and its type picks the route. Never change a `PREFIX`, rename a variant or reorder fields: old buttons stay in chats (`buttons.md`, "Changing a type").
 
 ```rust
-let keyboard = Keyboard::new().row([Button::data("Yes", Vote::Yes), Button::data("No", Vote::No)]);
-ctx.reply("Ship it?").keyboard(keyboard).await?;
+pub async fn ask(ctx: Context) -> laravel::Result<()> {
+    let keyboard = Keyboard::new().row([Button::data("Yes", Vote::Yes), Button::data("No", Vote::No)]);
+    ctx.reply("Ship it?").keyboard(keyboard).await?;
+
+    Ok(())
+}
+
+pub async fn vote(ctx: Context, vote: Vote) -> laravel::Result<()> {
+    let answer = match vote {
+        Vote::Yes => "Shipping it.",
+        Vote::No => "Holding it.",
+    };
+
+    ctx.edit(answer).await
+}
 ```
 
 Edit the tapped message with `ctx.edit(text)`. The edit drops the message's buttons unless you pass them again with `.keyboard(..)`.
@@ -177,7 +190,7 @@ match ctx.reply("Your order shipped").await {
 }
 ```
 
-**Payments.** Only Telegram Stars. Implement `Payload` for what is sold (with its own `Payload::PREFIX`), send it with `ctx.invoice(title, description, &payload, stars)`, check it with `bot.pre_checkout::<T, _>(check)` (return `Err(decline("Sold out"))` to refuse), and deliver it with `bot.paid::<T, _>(deliver)`. Grant only in the `paid` route, keyed on `ctx.payment()?.telegram_payment_charge_id` so a resent update can't grant twice. Register `/paysupport`.
+**Payments.** Only Telegram Stars. Implement `Payload` for what is sold (with its own `Payload::PREFIX`), send it with `ctx.invoice(title, description, &payload, stars)`, check it with `bot.pre_checkout(check)` (return `Err(decline("Sold out"))` to refuse), and deliver it with `bot.paid(deliver)`; both handlers take the decoded payload after `Context`. Grant only in the `paid` route, keyed on `ctx.payment()?.telegram_payment_charge_id` so a resent update can't grant twice. Register `/paysupport`.
 
 **Files.** `ctx.file()` returns `Option<FileRef>`: the file in a message (the largest photo size), or `None` when there is none. Then `ctx.download(&file.id)` fetches its bytes, up to Telegram's 20 MB. Store them with the framework's storage.
 
