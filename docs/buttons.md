@@ -57,7 +57,7 @@ pub fn routes(bot: &mut Bot) {
 }
 ```
 
-A `callback_data` handler takes `Context`, then the decoded value, then up to 8 `Inject<T>` services. The value's type picks the route, so a handler that ignores it still names it:
+A `callback_data` handler takes `Context`, then the decoded value, then up to 8 `Inject<T>` services. The value's type picks the route, so a handler that ignores it still names it. For a `Dismiss` button:
 
 ```rust
 pub async fn dismiss(ctx: Context, _: Dismiss) -> laravel::Result<()> {

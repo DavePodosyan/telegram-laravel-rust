@@ -26,6 +26,8 @@ Handlers are registered in your route file, as [routing](routing.md) describes.
 - Up to 8 `Inject<T>` arguments follow. Each is resolved from the container with `laravel::resolve::<T>()` when the handler runs, so register the service with `with_services` or `#[singleton]`, as `docs/container.md` in the `laravel-rust` crate describes. A service that isn't registered fails the update with an error naming its type.
 - The handler returns `laravel::Result<()>`, so `?` works on queries, HTTP calls and the Bot API, or `()` when nothing can fail.
 
+A route for typed button data or a payment payload takes the decoded value as its second argument, so the shape is `Context`, then the value, then up to 8 `Inject<T>` services. [Buttons](buttons.md) covers `callback_data` and [payments](payments.md) covers `pre_checkout`, `paid` and `refunded`. A plain handler passed to one of those routes doesn't compile.
+
 A handler with any other shape doesn't compile, and the error says what a handler may take:
 
 ```text

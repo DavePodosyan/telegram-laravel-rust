@@ -157,8 +157,9 @@ impl Bot {
     /// Runs `handler` for a button press carrying a `T`, written by [`Button::data`](crate::Button::data).
     ///
     /// `T` is the type of the handler's second parameter, which receives the decoded value; see
-    /// [`DataHandler`]. `ctx.callback_data()` is what follows `PREFIX:`. Data with the prefix that doesn't decode as `T`, such as a button
-    /// from an older version of the type, doesn't match, so later routes and the fallback get it.
+    /// [`DataHandler`]. `ctx.callback_data()` is what follows `PREFIX:`. Data with the prefix that
+    /// doesn't decode as `T`, such as a button from an older version of the type, doesn't match, so
+    /// later routes and the fallback get it.
     /// Like [`callback`](Self::callback) routes, it ends the person's conversation.
     ///
     /// # Panics
@@ -216,9 +217,10 @@ impl Bot {
     /// Runs `handler` for a message with a `successful_payment` whose invoice payload is a `T`.
     ///
     /// `T` is the type of the handler's second parameter, which receives the decoded payload; the
-    /// handler reads the payment with [`ctx.payment()`](Context::payment). Payment messages never reach conversations, menus,
-    /// other routes or the fallback, but the handler may start or end the payer's conversation
-    /// with [`ctx.start`](Context::start) or [`ctx.end_conversation`](Context::end_conversation).
+    /// handler reads the payment with [`ctx.payment()`](Context::payment). Payment messages never
+    /// reach conversations, menus, other routes or the fallback, but the handler may start or end
+    /// the payer's conversation with [`ctx.start`](Context::start) or
+    /// [`ctx.end_conversation`](Context::end_conversation).
     /// `.ends_conversation()` and `.description(..)` have no effect on it.
     ///
     /// # Panics
