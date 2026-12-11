@@ -1,6 +1,7 @@
 /target
 .DS_Store
 /.cargo/config.local.toml
+/.idea/
 
 # Agent working docs (design specs, plans)
 /docs/superpowers/
