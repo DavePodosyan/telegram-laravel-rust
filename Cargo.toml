@@ -15,7 +15,7 @@ include = ["src/**", "docs/*.md", "skill/**", "README.md", "LICENSE", "Cargo.tom
 async-trait = "0.1"
 futures-util = "0.3"
 frankenstein = { version = "0.54", default-features = false, features = ["client-reqwest"] }
-laravel-rust = { version = "0.2", default-features = false }
+laravel-rust = { version = "0.3", default-features = false }
 serde = "1"
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "sync", "time"] }
