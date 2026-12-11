@@ -102,12 +102,13 @@ Its `/burst` command sends 40 messages from a queued job chain, so it only works
 
 | telegram-laravel | laravel-rust | frankenstein |
 | --- | --- | --- |
+| 0.3.x | 0.3.x | 0.54 (Bot API 10.5) |
 | 0.2.x | 0.2.x | 0.54 (Bot API 10.5) |
 | 0.1.x | 0.2.x | 0.54 (Bot API 10.5) |
 
 ## Versioning
 
-laravel-rust is in beta. A new laravel-rust minor release (0.2) or a breaking frankenstein release means a new minor release of this crate. The crate requires laravel-rust `0.1.5` or newer in the 0.1 series, so applications on later 0.1 patches can install it. A weekly [compatibility workflow](https://github.com/DavePodosyan/telegram-laravel-rust/actions/workflows/compat.yml) tests against the latest dependencies and against the minimum versions.
+laravel-rust is in beta. A new laravel-rust minor release or a breaking frankenstein release means a new minor release of this crate. Each release requires one laravel-rust minor series, such as 0.3, and accepts every patch in it. A weekly [compatibility workflow](https://github.com/DavePodosyan/telegram-laravel-rust/actions/workflows/compat.yml) tests against the latest dependencies.
 
 ## License
 
