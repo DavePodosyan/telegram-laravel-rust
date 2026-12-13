@@ -724,9 +724,14 @@ impl Route {
             }
         };
 
-        let matched = ctx.with_match(command_args.clone(), callback_data.clone());
+        if !self.filters.is_empty() {
+            let matched = ctx.with_match(command_args.clone(), callback_data.clone());
+            if !self.filters.iter().all(|filter| filter(&matched)) {
+                return None;
+            }
+        }
 
-        self.filters.iter().all(|filter| filter(&matched)).then(|| Match {
+        Some(Match {
             handler: self.handler.clone(),
             middleware: self.middleware.clone(),
             command_args,
