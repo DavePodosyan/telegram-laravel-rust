@@ -132,10 +132,13 @@ async fn with_match_attaches_command_args_and_callback_data(app: Application) {
 
     let matched = __test_with_match(&ctx, Some("a b"), Some("go"));
 
+    assert!(std::ptr::eq(ctx.update(), matched.update()));
     assert_eq!(matched.command_args(), Some("a b"));
     assert_eq!(matched.callback_data(), Some("go"));
     assert_eq!(matched.bot_name(), "default");
     assert_eq!(matched.api().bot_name(), "default");
+    drop(ctx);
+    assert_eq!(matched.text(), Some("/start a b"));
 }
 
 #[laravel::test(app = app)]

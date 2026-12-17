@@ -40,7 +40,7 @@ pub struct Context(Arc<ContextInner>);
 struct ContextInner {
     bot: String,
     client: Client,
-    update: Update,
+    update: Arc<Update>,
     command_args: Option<String>,
     callback_data: Option<String>,
     values: Arc<Values>,
@@ -54,7 +54,7 @@ impl Context {
         Self(Arc::new(ContextInner {
             bot,
             client,
-            update,
+            update: Arc::new(update),
             command_args: None,
             callback_data: None,
             values: Arc::default(),
@@ -78,7 +78,7 @@ impl Context {
     }
 
     pub fn update(&self) -> &Update {
-        &self.0.update
+        self.0.update.as_ref()
     }
 
     pub fn message(&self) -> Option<&Message> {
