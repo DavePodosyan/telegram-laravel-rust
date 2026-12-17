@@ -4019,7 +4019,7 @@ dependencies = [
 
 [[package]]
 name = "telegram-laravel"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "async-trait",
  "frankenstein",
