@@ -6,7 +6,7 @@
 //! service, pacing to Telegram's flood limits, console commands for the webhook and the command
 //! menu, and a test fake. The full Bot API
 //! client is re-exported as [`api`], so every method and type Telegram offers is available as soon
-//! as frankenstein supports it. This is a bot framework; it is not a Laravel notification channel.
+//! as frankenstein supports it. Laravel notifications go out over Telegram with [`TelegramChannel`].
 //!
 //! # Quick start
 //!

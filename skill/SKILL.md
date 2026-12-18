@@ -30,6 +30,7 @@ The script needs `sh` and `python3`. Without them, the docs are the `docs/` dire
 | Finding and downloading files people send | `files.md` |
 | Answering `@yourbot query`, chosen inline results | `inline-mode.md` |
 | The `Telegram` service outside handlers, errors, pacing | `sending.md` |
+| Notifications over Telegram: TelegramChannel, TelegramMessage | `notifications.md` |
 | Polling, the webhook, console commands, flood limits, duplicate updates | `running.md` |
 | More than one bot | `multiple-bots.md` |
 | Simulated updates, the fake, assertions | `testing.md` |
@@ -180,6 +181,24 @@ impl Conversation for Signup {
 ```
 
 **Sending outside a handler.** Ask for the `Telegram` service with `Inject<Telegram>`. It dereferences to the `default` bot's client; `telegram.bot("admin")` picks another. Import `telegram_laravel::api::AsyncTelegramApi` to call Bot API methods.
+
+**Notifications.** `TelegramChannel` sends a Laravel notification to a chat. A notification method marked `#[via(TelegramChannel)]` returns a `TelegramMessage` (`text`, or `photo`, `document` and the other file constructors with a URL or file ID, never a disk path; options `.html()`, `.markdown()`, `.keyboard(..)`, `.silent()`, `.bot("admin")`). The notifiable implements `Receives<TelegramChannel>`, returning the `ChatId` or `None` to skip. Test with `notification::fake()` and `sent.message::<TelegramChannel>()` (`notifications.md`).
+
+```rust
+#[notification]
+impl InvoicePaid {
+    #[via(TelegramChannel)]
+    fn telegram(&self, _user: &User) -> TelegramMessage {
+        TelegramMessage::text("Your invoice is paid.")
+    }
+}
+
+impl Receives<TelegramChannel> for User {
+    fn route(&self) -> Option<ChatId> {
+        self.telegram_chat_id.map(ChatId::from)
+    }
+}
+```
 
 **Errors.** Check what Telegram meant with the `TelegramError` trait (in the prelude) instead of matching description strings: `is_blocked()`, `is_unreachable()`, `is_rate_limited()` and `retry_after()`, and the rest in `sending.md`.
 

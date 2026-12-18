@@ -31,8 +31,9 @@ fn readme_has_no_relative_links() {
 }
 
 #[test]
-fn readme_tells_it_apart_from_laravel_telegram() {
-    assert!(readme().contains("laravel-telegram"));
+fn readme_links_the_notifications_guide() {
+    assert!(readme().contains("docs/notifications.md"));
+    assert!(!readme().contains("laravel-telegram"));
 }
 
 #[test]

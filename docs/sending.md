@@ -16,7 +16,7 @@ pub async fn notify(telegram: Inject<Telegram>) -> laravel::Result<()> {
 }
 ```
 
-`Telegram` dereferences to the `default` bot's client. Every Bot API method comes from frankenstein's `AsyncTelegramApi` trait, so import the trait to call them. Params and types live under `telegram_laravel::api`, which re-exports frankenstein.
+`Telegram` dereferences to the `default` bot's client. Every Bot API method comes from frankenstein's `AsyncTelegramApi` trait, so import the trait to call them. Params and types live under `telegram_laravel::api`, which re-exports frankenstein. To message a user from a Laravel notification, see [notifications](notifications.md).
 
 ## Other bots
 
