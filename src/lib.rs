@@ -99,7 +99,7 @@ pub use keyboard::{Button, KeyButton, Keyboard, ReplyKeyboard};
 pub use media::{Media, MediaBuilder};
 pub use membership::Membership;
 pub use menu::{Menu, MenuButton, MenuFlow, View, action, open};
-pub use notification::TelegramMessage;
+pub use notification::{TelegramChannel, TelegramMessage};
 pub use payments::{Payload, decline};
 pub use provider::TelegramServiceProvider;
 pub use reply::{AnswerCallbackBuilder, IntoReplyMarkup, ReplyBuilder};

@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::client::{Client, api_error};
 use crate::errors::into_laravel;
 use crate::files::FileRef;
-use crate::reply::{BoxFuture, IntoReplyMarkup};
+use crate::reply::{BoxFuture, IntoReplyMarkup, Outgoing};
 
 /// A file to send: a file ID or URL, which Telegram fetches itself, or a path to upload from disk.
 ///
@@ -164,37 +164,57 @@ impl IntoFuture for MediaBuilder {
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(async move {
-            let chat_id = self.chat_id?;
-            let reply_markup = self.keyboard.transpose()?;
-            let path = upload_path(&self.file);
-
-            macro_rules! send {
-                ($params:ident, $file:ident, $method:ident) => {{
-                    let params = $params::builder()
-                        .chat_id(chat_id)
-                        .maybe_message_thread_id(self.topic_id)
-                        .$file(self.file)
-                        .maybe_caption(self.caption)
-                        .maybe_parse_mode(self.parse_mode)
-                        .maybe_reply_markup(reply_markup)
-                        .maybe_disable_notification(self.silent.then_some(true))
-                        .build();
-                    self.client.$method(&params).await
-                }};
-            }
-
-            let response = match self.kind {
-                MediaKind::Photo => send!(SendPhotoParams, photo, send_photo),
-                MediaKind::Document => send!(SendDocumentParams, document, send_document),
-                MediaKind::Video => send!(SendVideoParams, video, send_video),
-                MediaKind::Audio => send!(SendAudioParams, audio, send_audio),
-                MediaKind::Voice => send!(SendVoiceParams, voice, send_voice),
-                MediaKind::Animation => send!(SendAnimationParams, animation, send_animation),
+            let outgoing = Outgoing {
+                chat_id: self.chat_id?,
+                topic_id: self.topic_id,
+                parse_mode: self.parse_mode,
+                reply_markup: self.keyboard.transpose()?,
+                silent: self.silent,
             };
+            let message = send_file(&self.client, outgoing, self.kind, self.file, self.caption).await;
 
-            Ok(response.map_err(|error| into_laravel(name_path(error, path)))?.result)
+            message.map_err(into_laravel)
         })
     }
+}
+
+/// Sends `file` as a `kind` message through `client`, as file builders and notifications send it.
+pub(crate) async fn send_file(
+    client: &Client,
+    outgoing: Outgoing,
+    kind: MediaKind,
+    file: FileUpload,
+    caption: Option<String>,
+) -> Result<Message, frankenstein::Error> {
+    let path = upload_path(&file);
+
+    macro_rules! send {
+        ($params:ident, $file:ident, $method:ident) => {{
+            let params = $params::builder()
+                .chat_id(outgoing.chat_id)
+                .maybe_message_thread_id(outgoing.topic_id)
+                .$file(file)
+                .maybe_caption(caption)
+                .maybe_parse_mode(outgoing.parse_mode)
+                .maybe_reply_markup(outgoing.reply_markup)
+                .maybe_disable_notification(outgoing.silent.then_some(true))
+                .build();
+            client.$method(&params).await
+        }};
+    }
+
+    let response = match kind {
+        MediaKind::Photo => send!(SendPhotoParams, photo, send_photo),
+        MediaKind::Document => send!(SendDocumentParams, document, send_document),
+        MediaKind::Video => send!(SendVideoParams, video, send_video),
+        MediaKind::Audio => send!(SendAudioParams, audio, send_audio),
+        MediaKind::Voice => send!(SendVoiceParams, voice, send_voice),
+        MediaKind::Animation => send!(SendAnimationParams, animation, send_animation),
+    };
+
+    response
+        .map(|response| response.result)
+        .map_err(|error| name_path(error, path))
 }
 
 fn upload_path(file: &FileUpload) -> Option<PathBuf> {

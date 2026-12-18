@@ -5,7 +5,7 @@ use frankenstein::AsyncTelegramApi;
 use frankenstein::ParseMode;
 use frankenstein::methods::{AnswerCallbackQueryParams, SendMessageParams};
 use frankenstein::types::{
-    ForceReply, InlineKeyboardMarkup, LinkPreviewOptions, Message, ReplyKeyboardMarkup, ReplyKeyboardRemove,
+    ChatId, ForceReply, InlineKeyboardMarkup, LinkPreviewOptions, Message, ReplyKeyboardMarkup, ReplyKeyboardRemove,
     ReplyMarkup,
 };
 use frankenstein::updates::UpdateContent;
@@ -102,21 +102,41 @@ impl IntoFuture for ReplyBuilder {
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(async move {
-            let keyboard = self.keyboard.transpose()?;
-            let params = SendMessageParams::builder()
-                .chat_id(self.ctx.chat_id()?)
-                .maybe_message_thread_id(self.ctx.topic_id())
-                .text(self.text)
-                .maybe_parse_mode(self.parse_mode)
-                .maybe_reply_markup(keyboard)
-                .maybe_disable_notification(self.silent.then_some(true))
-                .maybe_link_preview_options(self.no_preview.then_some(LinkPreviewOptions::DISABLED))
-                .build();
+            let outgoing = Outgoing {
+                reply_markup: self.keyboard.transpose()?,
+                chat_id: self.ctx.chat_id()?.into(),
+                topic_id: self.ctx.topic_id(),
+                parse_mode: self.parse_mode,
+                silent: self.silent,
+            };
+            let params = message_params(outgoing, self.text, self.no_preview);
             let response = self.ctx.api().send_message(&params).await.map_err(into_laravel)?;
 
             Ok(response.result)
         })
     }
+}
+
+/// Where a message goes and how it's delivered, shared by text and file sends.
+pub(crate) struct Outgoing {
+    pub chat_id: ChatId,
+    pub topic_id: Option<i32>,
+    pub parse_mode: Option<ParseMode>,
+    pub reply_markup: Option<ReplyMarkup>,
+    pub silent: bool,
+}
+
+/// The `sendMessage` request for `text`, as replies and notifications send it.
+pub(crate) fn message_params(outgoing: Outgoing, text: String, no_preview: bool) -> SendMessageParams {
+    SendMessageParams::builder()
+        .chat_id(outgoing.chat_id)
+        .maybe_message_thread_id(outgoing.topic_id)
+        .text(text)
+        .maybe_parse_mode(outgoing.parse_mode)
+        .maybe_reply_markup(outgoing.reply_markup)
+        .maybe_disable_notification(outgoing.silent.then_some(true))
+        .maybe_link_preview_options(no_preview.then_some(LinkPreviewOptions::DISABLED))
+        .build()
 }
 
 /// An `answerCallbackQuery` for the update's callback query, sent when awaited.

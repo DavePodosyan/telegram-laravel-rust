@@ -1,12 +1,75 @@
-//! The message a notification sends through Telegram.
+//! Laravel notifications sent through Telegram: the channel and the message it sends.
 
+use frankenstein::AsyncTelegramApi;
 use frankenstein::ParseMode;
 use frankenstein::input_file::FileUpload;
-use frankenstein::types::ReplyMarkup;
+use frankenstein::types::{ChatId, ReplyMarkup};
+use laravel::notification;
 use serde::{Deserialize, Serialize};
 
-use crate::media::{Media, MediaKind};
-use crate::reply::IntoReplyMarkup;
+use crate::client::Client;
+use crate::errors::{TelegramError, into_laravel};
+use crate::media::{Media, MediaKind, send_file};
+use crate::reply::{IntoReplyMarkup, Outgoing, message_params};
+use crate::telegram::Telegram;
+
+/// The Laravel notification channel that sends a [`TelegramMessage`] to a chat.
+///
+/// Its route is the chat to send to: a notifiable implements `Receives<TelegramChannel>`, returning
+/// the chat's ID or a channel's `@username`, or `None` to skip the notifiable. Messages go out
+/// through the bots registered with [`TelegramServiceProvider`](crate::TelegramServiceProvider),
+/// paced to Telegram's flood limits like any other call.
+#[derive(Clone, Copy, Debug)]
+pub struct TelegramChannel;
+
+#[notification::channel(name = "telegram-laravel")]
+impl TelegramChannel {
+    async fn send(chat: ChatId, message: TelegramMessage) -> laravel::Result<()> {
+        let telegram = laravel::resolve::<Telegram>().await?;
+        let client = match &message.bot {
+            Some(name) => telegram.bot(name),
+            None => Client::clone(&telegram),
+        };
+        let outgoing = Outgoing {
+            chat_id: chat.clone(),
+            topic_id: None,
+            parse_mode: message.parse_mode,
+            reply_markup: message.reply_markup,
+            silent: message.silent,
+        };
+
+        let sent = match (message.kind, message.file) {
+            (None, _) => {
+                let params = message_params(outgoing, message.text.unwrap_or_default(), message.no_preview);
+                client.send_message(&params).await.map(drop)
+            }
+            (Some(kind), Some(file)) => send_file(&client, outgoing, kind, file, message.caption)
+                .await
+                .map(drop),
+            (Some(_), None) => return Err(laravel::Error::msg("The Telegram file message has no file to send.")),
+        };
+        let Err(error) = sent else {
+            return Ok(());
+        };
+
+        // Pacing gives up with a 429 once the flood limit needs a longer wait than the bot's budget.
+        // A queued notification should go back on the queue instead: the worker releases a job whose
+        // error is `TooManyAttempts` without using up a try. (Laravel's `delivery::Refused`, which
+        // would say the same, isn't public.)
+        if error.is_rate_limited()
+            && client.paced
+            && let Err(too_many) = client.pace(chat).await?
+        {
+            return Err(laravel::Error::from(too_many));
+        }
+
+        Err(into_laravel(error))
+    }
+
+    fn check(message: &TelegramMessage) -> laravel::Result<()> {
+        message.validate()
+    }
+}
 
 /// A Telegram message a notification sends: text, or a file with a caption.
 ///
