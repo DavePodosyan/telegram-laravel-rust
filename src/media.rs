@@ -82,6 +82,7 @@ impl From<FileUpload> for Media {
     }
 }
 
+// Stored in queued `TelegramMessage` jobs: only ever add variants, never rename or remove them.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) enum MediaKind {
     Photo,

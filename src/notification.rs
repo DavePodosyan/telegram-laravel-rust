@@ -56,9 +56,10 @@ impl TelegramChannel {
         // A queued notification should go back on the queue instead: the worker releases a job whose
         // error is `TooManyAttempts` without using up a try. (Laravel's `delivery::Refused`, which
         // would say the same, isn't public.)
+        // If the check itself fails (the cache is down), Telegram's error is the one to report.
         if error.is_rate_limited()
             && client.paced
-            && let Err(too_many) = client.pace(chat).await?
+            && let Ok(Err(too_many)) = client.pace(chat).await
         {
             return Err(laravel::Error::from(too_many));
         }
@@ -76,6 +77,10 @@ impl TelegramChannel {
 /// It is plain data, so it can be queued. Building never fails; a problem such as a keyboard
 /// whose button data is too long surfaces when the notification is checked or sent.
 ///
+/// Its serialized form is stored in queued jobs, so a job queued by an older version must still
+/// load: add fields only with `#[serde(default)]`, and only ever add `MediaKind` variants, never
+/// rename them.
+///
 /// ```
 /// use telegram_laravel::{Button, Keyboard, TelegramMessage};
 ///
@@ -88,24 +93,34 @@ impl TelegramChannel {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TelegramMessage {
     /// What is sent: `None` for text, the file's kind otherwise.
+    #[serde(default)]
     pub(crate) kind: Option<MediaKind>,
     /// The words of a text message.
+    #[serde(default)]
     pub(crate) text: Option<String>,
     /// The file of a file message: an ID or URL (a path fails validation).
+    #[serde(default)]
     pub(crate) file: Option<FileUpload>,
     /// The caption of a file message.
+    #[serde(default)]
     pub(crate) caption: Option<String>,
     /// How the text or caption is formatted.
+    #[serde(default)]
     pub(crate) parse_mode: Option<ParseMode>,
     /// The keyboard, when it could be built.
+    #[serde(default)]
     pub(crate) reply_markup: Option<ReplyMarkup>,
     /// Why the keyboard couldn't be built, reported by `validate`.
+    #[serde(default)]
     pub(crate) keyboard_error: Option<String>,
     /// Deliver without a notification sound.
+    #[serde(default)]
     pub(crate) silent: bool,
     /// Text messages only: don't preview links.
+    #[serde(default)]
     pub(crate) no_preview: bool,
     /// The configured bot to send with; `None` for the default bot.
+    #[serde(default)]
     pub(crate) bot: Option<String>,
 }
 

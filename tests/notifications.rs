@@ -1,9 +1,13 @@
 mod common;
+#[path = "common/outage.rs"]
+mod outage;
 
 use common::configure;
+use laravel::cache;
 use laravel::notification;
 use laravel::notification::Receives;
 use laravel::rate_limit::TooManyAttempts;
+use outage::Outage;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use telegram_laravel::api::types::ChatId;
@@ -28,6 +32,25 @@ fn two_bots() -> Application {
 fn short_budget() -> Application {
     configure(TelegramServiceProvider::routes(|_| {}))
         .with_env("TELEGRAM_MAX_WAIT", "1")
+        .create()
+}
+
+fn cache_down() -> Application {
+    configure(TelegramServiceProvider::routes(|_| {}))
+        .with_config(|config, _| {
+            config
+                .cache
+                .add_store("outage", laravel::config::cache::StoreConfig::custom("outage"));
+            config.cache.default = "outage".into();
+        })
+        .with_services(|app| {
+            app.cache().extend("outage", |_, _| async {
+                Ok(Outage {
+                    locks_work: true,
+                    memory: cache::MemoryStore::default(),
+                })
+            });
+        })
         .create()
 }
 
@@ -246,7 +269,7 @@ async fn notification_fake_records_the_message(app: Application) {
 }
 
 #[laravel::test(app = short_budget)]
-async fn flood_limit_hands_queued_work_back(app: Application) {
+async fn flood_limit_fails_with_too_many_attempts(app: Application) {
     let telegram = app.swap(Telegram::fake().paced(&app));
     // A group: a private chat's 1-message-a-second refill always fits the 1 s budget.
     let member = Member::in_chat(-100);
@@ -267,6 +290,17 @@ async fn flood_limit_hands_queued_work_back(app: Application) {
 #[laravel::test(app = unpaced)]
 async fn telegrams_own_429_stays_a_telegram_error(app: Application) {
     let telegram = app.swap(Telegram::fake());
+    telegram.fail("sendMessage", 429, "Too Many Requests: retry after 5");
+
+    let error = notification::to(&Member::in_chat(42)).send(hello()).await.unwrap_err();
+
+    assert!(error.is_rate_limited(), "{error}");
+    assert!(error.downcast_ref::<TooManyAttempts>().is_none(), "{error}");
+}
+
+#[laravel::test(app = cache_down)]
+async fn a_cache_outage_keeps_telegrams_429(app: Application) {
+    let telegram = app.swap(Telegram::fake().paced(&app));
     telegram.fail("sendMessage", 429, "Too Many Requests: retry after 5");
 
     let error = notification::to(&Member::in_chat(42)).send(hello()).await.unwrap_err();
