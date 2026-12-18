@@ -1,3 +1,4 @@
+mod announce;
 mod inspire;
 
 use laravel::schedule::{self, Schedule};
