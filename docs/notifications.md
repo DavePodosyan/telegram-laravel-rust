@@ -92,7 +92,7 @@ An invalid button, such as data longer than Telegram allows, fails when the noti
 
 ## Files
 
-A file is a URL or a Telegram file ID. A path on disk fails when the notification is sent, because the queue worker that sends it may be on another machine and may not have the file. To send a local file, upload it once, keep the file ID Telegram returns and use that.
+A file is a URL or a Telegram file ID. A `&str` or `String` is always read as one of those, never as a path; a `PathBuf` or `&Path` is a path. A path fails when the notification is sent or queued, because the queue worker that sends it may be on another machine and may not have the file. To send a local file, upload it once, keep the file ID Telegram returns and use that.
 
 ## Queueing
 
@@ -119,6 +119,9 @@ async fn changed(ctx: Context, change: Membership) -> laravel::Result<()> {
 Or clear it where you send, when the failure says the chat is gone:
 
 ```rust
+use laravel::notification;
+use telegram_laravel::TelegramError;
+
 if let Err(error) = notification::to(&user).send(InvoicePaid { number: 7 }).await {
     if error.is_blocked() {
         user.forget_chat().await?;

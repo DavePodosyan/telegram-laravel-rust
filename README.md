@@ -2,7 +2,7 @@
 
 Telegram bots for [Laravel Rust](https://crates.io/crates/laravel-rust), built on the [frankenstein](https://crates.io/crates/frankenstein) Bot API client. You declare routes and handlers, the crate adds the webhook and long polling, middleware, typed buttons, reply keyboards, inline menus, conversations, sending files, inline mode, membership updates, a `Telegram` service, pacing to Telegram's flood limits, console commands for the webhook and the command menu, and a test fake. Every Bot API method is available through frankenstein, which is re-exported as `telegram_laravel::api`.
 
-This crate is a bot framework: routes, handlers, conversations and menus for bots people talk to. It also sends Laravel notifications over Telegram, see [notifications](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/notifications.md).
+This crate is a bot framework: routes, handlers, conversations and menus for bots people talk to. It also sends Laravel notifications over Telegram (see [notifications](https://github.com/DavePodosyan/telegram-laravel-rust/blob/main/docs/notifications.md)).
 
 ## Quick start
 
