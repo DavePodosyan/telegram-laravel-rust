@@ -72,7 +72,7 @@ mod keyboard;
 mod media;
 mod membership;
 mod menu;
-pub mod notification;
+mod notification;
 mod pacing;
 pub mod payments;
 mod pipeline;
@@ -111,8 +111,8 @@ pub use testing::SentCall;
 pub mod prelude {
     pub use crate::{
         Bot, Button, CallbackData, Context, Conversation, Ended, Flow, InlineResult, KeyButton, Keyboard, Membership,
-        Menu, MenuButton, MenuFlow, Next, Payload, ReplyKeyboard, Telegram, TelegramError, TelegramMessage, View,
-        action, decline, open, start,
+        Menu, MenuButton, MenuFlow, Next, Payload, ReplyKeyboard, Telegram, TelegramChannel, TelegramError,
+        TelegramMessage, View, action, decline, open, start,
     };
     pub use laravel::prelude::Inject;
 }
