@@ -8,6 +8,7 @@ use frankenstein::methods::{
     SendAnimationParams, SendAudioParams, SendDocumentParams, SendPhotoParams, SendVideoParams, SendVoiceParams,
 };
 use frankenstein::types::{ChatId, Message, ReplyMarkup};
+use serde::{Deserialize, Serialize};
 
 use crate::client::{Client, api_error};
 use crate::errors::into_laravel;
@@ -20,6 +21,12 @@ use crate::reply::{BoxFuture, IntoReplyMarkup};
 /// a received [`FileRef`], or frankenstein's `FileUpload`. A string is an ID or URL, never a path.
 #[derive(Clone, Debug)]
 pub struct Media(FileUpload);
+
+impl Media {
+    pub(crate) fn into_upload(self) -> FileUpload {
+        self.0
+    }
+}
 
 impl From<&str> for Media {
     fn from(id_or_url: &str) -> Self {
@@ -75,7 +82,7 @@ impl From<FileUpload> for Media {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) enum MediaKind {
     Photo,
     Document,

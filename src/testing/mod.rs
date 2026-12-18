@@ -40,6 +40,12 @@ pub fn __test_with_match(ctx: &Context, command_args: Option<&str>, callback_dat
     ctx.with_match(command_args.map(str::to_owned), callback_data.map(str::to_owned))
 }
 
+/// Runs a notification message's send-time checks, for this package's own tests.
+#[doc(hidden)]
+pub fn __validate_message(message: &crate::notification::TelegramMessage) -> laravel::Result<()> {
+    message.validate()
+}
+
 /// Conversation internals, for this package's own tests.
 #[doc(hidden)]
 pub mod __conversation {
